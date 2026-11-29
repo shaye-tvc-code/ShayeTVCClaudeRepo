@@ -285,5 +285,18 @@
         "watch_component_sku": "73412"
       }
     ]
-  }
+  },
+  "website_watch": {
+    "_note": "Part 5 (step W). Read-only. Publication IDs for the sales channels, found 29 Nov 2026.",
+    "online_store_publication_id": "gid://shopify/Publication/158128767069",
+    "google_publication_id": "gid://shopify/Publication/163098853469",
+    "other_channels": {
+      "Pinterest": "gid://shopify/Publication/170687692893",
+      "Facebook & Instagram": "gid://shopify/Publication/163375480925",
+      "Shop": "gid://shopify/Publication/158128832605"
+    },
+    "bundle_sku_prefix": "BND-"
+  },
+  "intentionally_hidden": [],
+  "_intentionally_hidden_note": "Products to skip in Part 5 (W1 and W2). Add entries as {\"sku\": \"...\", \"handle\": \"...(optional)\", \"reason\": \"...\"}. A Personalised twin shares its SKU with the normal product, so add a handle when only one of the pair should be skipped."
 }
