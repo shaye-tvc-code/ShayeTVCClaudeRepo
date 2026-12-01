@@ -1,0 +1,39 @@
+=== Run at 2026-12-02 06:48 Melbourne: OK ===
+Late dispatch sweep, Wed 02 Dec 2026 (Melbourne), mode: live
+WARNING: no public holidays on or after today are listed in the sheets.
+Orders checked: 952 placed in the last 30 days
+Excluded: cancelled 3, no shippable items 1
+Late orders in the window by 3PL: BTK 33, Precision 83
+New late orders by 3PL: BTK 1, Precision 5
+New rows: Fault Log 6, BTK 1
+Cells to update: Fault Log 4, BTK 5
+Unmapped locations: none
+
+== Order Fault Log / Late dispatch ==
+Add 6 row(s) from row 177:
+  row 177: #5735 | 27 Nov 2026 12:53 | received 30 Nov 2026 | due 1 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 178: #5746 | 27 Nov 2026 15:34 | received 30 Nov 2026 | due 1 Dec 2026 | not dispatched | BTK | 1. Open – overdue
+  row 179: #5765 | 27 Nov 2026 22:10 | received 30 Nov 2026 | due 1 Dec 2026 | part dispatched, 3 unit(s) still to ship | Precision | 1. Open – overdue
+  row 180: #5772 | 28 Nov 2026 04:52 | received 30 Nov 2026 | due 1 Dec 2026 | part dispatched, 1 unit(s) still to ship | Precision | 1. Open – overdue
+  row 181: #5791 | 28 Nov 2026 12:50 | received 30 Nov 2026 | due 1 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 182: #5861 | 29 Nov 2026 17:19 | received 30 Nov 2026 | due 1 Dec 2026 | part dispatched, 4 unit(s) still to ship | Precision | 1. Open – overdue
+Change 4 cell(s):
+  E9: (blank) -> 30 Nov 2026   (#5344 now fulfilled)
+  K9: 1. Open – overdue -> 4. Dispatched late   (#5344 now dispatched)
+  E176: (blank) -> 30 Nov 2026   (#5608 now fulfilled)
+  K176: 1. Open – overdue -> 4. Dispatched late   (#5608 now dispatched)
+
+== BTK Service Register / Late dispatch ==
+Add 1 row(s) from row 74:
+  row 74: #5746 | 27 Nov 2026 15:34 | received 30 Nov 2026 | due 1 Dec 2026 | not dispatched | Not yet dispatched
+Change 5 cell(s):
+  F71: (blank) -> 30 Nov 2026   (#5344 now fulfilled)
+  I71: Not yet dispatched -> Dispatched late   (#5344 now dispatched)
+  F73: (blank) -> 30 Nov 2026   (#5608 now fulfilled)
+  I73: Not yet dispatched -> Dispatched late   (#5608 now dispatched)
+  A2: status as at 30 November 2026 -> status as at 2 December 2026   (status date)
+
+Writes needed: fault_log, btk
+Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows.
+Errors: none (connector returned no revisionId, so writes ran without a revision check; sheet values captured via get_spreadsheet grid data)
+
