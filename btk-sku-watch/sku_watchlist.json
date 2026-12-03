@@ -295,8 +295,36 @@
       "Facebook & Instagram": "gid://shopify/Publication/163375480925",
       "Shop": "gid://shopify/Publication/158128832605"
     },
-    "bundle_sku_prefix": "BND-"
+    "bundle_sku_prefix": "BND-",
+    "publish_by_reply": {
+      "_note": "Step W5. Shaye presses a button in the morning email, which opens a pre-filled email; when she sends it, the next run publishes the product. Only these senders are accepted.",
+      "approved_senders": [
+        "shaye@vergecollective.com.au"
+      ],
+      "request_lookback_days": 7
+    }
   },
-  "intentionally_hidden": [],
+  "intentionally_hidden": [
+    {
+      "sku": "74577",
+      "handle": "olive-green-travel-catchall",
+      "reason": "Deliberately hidden (Shaye, 3 Dec 2026)"
+    },
+    {
+      "sku": "74575",
+      "handle": "olive-green-double-watch-wrap",
+      "reason": "Deliberately hidden (Shaye, 3 Dec 2026)"
+    },
+    {
+      "sku": "75662",
+      "handle": "navy-gaming-controller-and-headphone-stand",
+      "reason": "Deliberately hidden (Shaye, 3 Dec 2026)"
+    },
+    {
+      "sku": "75926",
+      "handle": "taupe-supersize-handled-storage-box",
+      "reason": "Deliberately hidden (Shaye, 3 Dec 2026)"
+    }
+  ],
   "_intentionally_hidden_note": "Products to skip in Part 5 (W1 and W2). Add entries as {\"sku\": \"...\", \"handle\": \"...(optional)\", \"reason\": \"...\"}. A Personalised twin shares its SKU with the normal product, so add a handle when only one of the pair should be skipped."
 }
