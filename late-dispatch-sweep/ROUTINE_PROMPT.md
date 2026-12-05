@@ -55,7 +55,7 @@ Create `late-dispatch-sweep/work/` if it doesn't exist and empty it.
    - `shippable`: `Y` if any line item has `requiresShipping: true`, otherwise `N`.
    - `fulfilments`: every fulfilment as `createdAt@status@location name`, joined with `;`, or `-` if none.
    - `assigned`: the first non-empty `fulfillmentOrders.nodes[].assignedLocation.name`, or `-`.
-   - `outstanding`: items the customer is still waiting for. Add up `remainingQuantity` over every fulfillment order whose `status` is `OPEN`, `IN_PROGRESS`, `SCHEDULED` or `ON_HOLD`. If the total is above 0, write `<total>@<location>`, where location is the `assignedLocation.name` of the first of those fulfillment orders with `remainingQuantity` above 0 (e.g. `1@New3PL`). Otherwise write `-`. This is how part-dispatched orders (one parcel sent, items still to come) are caught: the helper treats them as not yet dispatched.
+   - `outstanding`: items the customer is still waiting for. Add up `remainingQuantity` over every fulfillment order whose `status` is `OPEN`, `IN_PROGRESS`, `SCHEDULED` or `ON_HOLD`. If the total is above 0, write one `<units>@<location>` for **each** warehouse that still has unsent items (its `remainingQuantity` added up over its open fulfillment orders, location = `assignedLocation.name`), joined with `;`, e.g. `1@BTK` or `2@BTK;1@New3PL`. Otherwise write `-`. Never leave out a warehouse: the helper records a split order under every warehouse that still holds items for it. This is how part-dispatched orders (one parcel sent, items still to come) are caught: the helper treats them as not yet dispatched.
 
    Examples:
    ```

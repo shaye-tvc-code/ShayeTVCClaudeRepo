@@ -150,8 +150,9 @@ def parse_order_line(line: str) -> dict:
       shippable        Y if any line item has requiresShipping true, else N
       fulfilments      createdAt@status@location;createdAt@status@location... or -
       assigned         first fulfillmentOrders assignedLocation name, or -
-      outstanding      units still to ship and where, as <units>@<location name> (the
-                       location of the first open fulfillment order with items left), or -
+      outstanding      units still to ship and where, one <units>@<location name> per
+                       warehouse that still has unsent items, joined with ';'
+                       (e.g. 1@BTK or 2@BTK;1@New3PL), or -
                        Optional: older 8-field lines are read as outstanding = -.
     """
     p = [x.strip() for x in line.split(" | ")]
@@ -160,12 +161,16 @@ def parse_order_line(line: str) -> dict:
     if len(p) != 9:
         raise SweepError(f"orders.txt line has {len(p)} fields, expected 9: {line!r}")
     name, created, cancelled, tags, pe, ship, fuls, assigned, outs = p
-    out_units, out_loc = 0, None
+    out_units, out_locs = 0, []
     if outs != "-":
-        u, sep, loc = outs.partition("@")
-        if not sep or not u.strip().isdigit() or not loc.strip():
-            raise SweepError(f"outstanding must be <units>@<location> or - in line {line!r}")
-        out_units, out_loc = int(u), loc.strip()
+        for part in outs.split(";"):
+            u, sep, loc = part.partition("@")
+            if not sep or not u.strip().isdigit() or not loc.strip():
+                raise SweepError(f"outstanding must be <units>@<location>[;...] or - in line {line!r}")
+            if int(u) > 0:
+                out_units += int(u)
+                if loc.strip() not in out_locs:
+                    out_locs.append(loc.strip())
     fl = []
     if fuls != "-":
         for f in fuls.split(";"):
@@ -179,7 +184,8 @@ def parse_order_line(line: str) -> dict:
             "tags": [] if tags == "-" else [t.strip() for t in tags.split(",")],
             "purchasingEntity": None if pe == "-" else pe, "shippable": ship == "Y",
             "fulfillments": fl, "assigned": None if assigned == "-" else assigned,
-            "outstanding": out_units, "outstanding_location": out_loc}
+            "outstanding": out_units, "outstanding_locations": out_locs,
+            "outstanding_location": out_locs[0] if out_locs else None}
 
 
 def load_orders(path: Path) -> dict[int, dict]:
@@ -205,6 +211,8 @@ class Order:
     completed: dt.date | None = None   # last parcel's date, once nothing is left to ship
     outstanding: int = 0               # units still to ship (part-dispatched orders)
     personalised: bool = False         # weekly monogram batch: due date is the batch Friday
+    tpls: tuple = ()                   # every 3PL the order is recorded under (tpl joins them)
+    split: bool = False                # items still unsent and the order is split or part sent
 
     @property
     def order_date(self) -> dt.date:
@@ -265,13 +273,22 @@ def evaluate(raw: dict, holidays: set[dt.date], today: dt.date, tz: ZoneInfo,
     location = (good[0]["location"] if good and good[0]["location"] not in ("", "-") else None) \
         or raw.get("assigned")
     outstanding = raw.get("outstanding", 0)
+    holders = raw.get("outstanding_locations") or \
+        ([raw["outstanding_location"]] if raw.get("outstanding_location") else [])
     completed = to_local(good[-1]["createdAt"], tz).date() if good and not outstanding else None
+    split = bool(outstanding and holders and (good or len(holders) > 1))
+    locations = [location] if location else []
     if outstanding and good:
         # Part dispatched: the customer is still waiting for the rest, so the
-        # order counts as not yet dispatched, against whoever holds the rest.
+        # order counts as not yet dispatched.
         dispatched = None
-        location = raw.get("outstanding_location") or location
-    tpl, _ = map_3pl(location, mapping)
+    if split:
+        # A split or part-sent order belongs to whichever warehouse(s) still
+        # hold unsent items, not the one that sent first or is listed first.
+        locations = holders
+        location = ", ".join(holders)
+    tpls = tuple(sorted({map_3pl(loc, mapping)[0] for loc in locations}))
+    tpl = " + ".join(tpls) or None
     late = dispatched > due if dispatched else today > due
 
     tags = {t.lower() for t in raw["tags"]}
@@ -293,7 +310,8 @@ def evaluate(raw: dict, holidays: set[dt.date], today: dt.date, tz: ZoneInfo,
 
     c = to_local(raw["cancelledAt"], tz)
     return Order(order_number(raw["name"]), placed, due, dispatched, c.date() if c else None,
-                 location, tpl, late, excluded, completed, outstanding if good else 0, personalised)
+                 location, tpl, late, excluded, completed, outstanding if good else 0, personalised,
+                 tpls, split)
 
 
 # --------------------------------------------------------------------------
@@ -316,6 +334,7 @@ class Layout:
     open_status: str
     late_status: str
     date_pattern: str
+    tpl_col: int | None = None   # 3PL column we keep current on open split orders (Fault Log H)
 
 
 def layouts(cfg: dict) -> tuple[Layout, Layout]:
@@ -324,7 +343,7 @@ def layouts(cfg: dict) -> tuple[Layout, Layout]:
     fl = Layout("fault_log", "Order Fault Log", f["spreadsheet_id"], f["tab"], f["sheet_id"],
                 f["first_data_row"], last_col=11, dispatched_col=4, status_col=10, notes_col=11,
                 holiday_col=13, open_status=fs.get("open", FL_OPEN), late_status=fs.get("late", FL_LATE),
-                date_pattern="ddd d mmm yyyy")
+                date_pattern="ddd d mmm yyyy", tpl_col=7)
     # BTK column J is "BTK comment": never written, so there is no notes column.
     bt = Layout("btk", "BTK Service Register", b["spreadsheet_id"], b["tab"], b["sheet_id"],
                 b["first_data_row"], last_col=9, dispatched_col=5, status_col=8, notes_col=None,
@@ -472,6 +491,10 @@ def plan_sheet(st: SheetState, orders: dict[int, Order], today: dt.date) -> Plan
                 p.notes.append(f"#{num} (row {row}) was cancelled in Shopify on {short_date(o.cancelled)}; "
                                "left unchanged (this tab has no notes column we may write).")
             continue
+        if (L.tpl_col is not None and o.split and o.tpl and _blank(r[L.dispatched_col])
+                and str(r[L.tpl_col]).strip() != o.tpl):
+            p.changes.append(CellChange(row, L.tpl_col, r[L.tpl_col], o.tpl,
+                                        f"#{num} unsent items now with {o.tpl}"))
         done = o.completed or o.dispatched
         if _blank(r[L.dispatched_col]) and o.dispatched:
             # The row was open last time, so record when the whole order went
@@ -487,7 +510,7 @@ def plan_sheet(st: SheetState, orders: dict[int, Order], today: dt.date) -> Plan
         o = orders[num]
         if num in st.by_order or o.excluded or not o.late:
             continue
-        if L.key == "btk" and o.tpl != "BTK":
+        if L.key == "btk" and "BTK" not in o.tpls:
             continue
         p.appends.append(o)
     if L.key == "btk" and st.a2 is not None:
@@ -721,8 +744,8 @@ def cmd_plan(cfg, args) -> int:
     new_by: dict[str, int] = {}
     for o in plans[0].appends:
         new_by[o.tpl or "(no location)"] = new_by.get(o.tpl or "(no location)", 0) + 1
-    unmapped = sorted({o.location for o in ev.values()
-                       if o.location and not o.excluded and o.late and not map_3pl(o.location, mapping)[1]})
+    unmapped = sorted({loc.strip() for o in ev.values() if o.location and not o.excluded and o.late
+                       for loc in o.location.split(",") if not map_3pl(loc.strip(), mapping)[1]})
     fmt = lambda d: ", ".join(f"{k} {v}" for k, v in sorted(d.items())) or "none"  # noqa: E731
 
     lines = [f"Late dispatch sweep, {today:%a %d %b %Y} (Melbourne), mode: {cfg['mode']}"]

@@ -26,7 +26,7 @@ It uses your **Shopify** and **Google Sheets** connectors. No service account, A
 
 ## Part-dispatched orders
 
-An order that has had one parcel sent but still has items to come counts as **not yet dispatched** (the customer is still waiting), against the warehouse that holds the rest. When the last parcel goes, an open row gets the last parcel's date. Orders with nothing left to ship keep the original rule: the first parcel's date counts.
+An order that has had one parcel sent but still has items to come counts as **not yet dispatched** (the customer is still waiting). A late split order's 3PL is the warehouse that still has unsent items (not the one that sent first or is listed first in Shopify); if both still have unsent items, it's recorded under both ("BTK + Precision" in the Fault Log, and it goes in BTK's Service Register). While the row is open, the sweep keeps the Fault Log 3PL (column H) up to date as parcels go out, so an order moves to BTK's register as soon as BTK is the one holding items. When the last parcel goes, an open row gets the last parcel's date. Orders with nothing left to ship keep the original rule: the first parcel's date counts.
 
 ## Personalised (monogrammed) orders
 
