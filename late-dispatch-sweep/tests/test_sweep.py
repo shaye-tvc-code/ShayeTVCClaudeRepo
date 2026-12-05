@@ -429,3 +429,78 @@ def test_open_personalised_row_not_marked_late_when_shipped_in_batch():
     p = s.plan_sheet(st, {5378: o}, D(2026, 11, 28))
     assert [(c.col, c.new) for c in p.changes] == [(FL.dispatched_col, D(2026, 11, 26))]
     assert any("on time" in n for n in p.notes)
+
+
+# ---- split orders: 3PL = the warehouse(s) still holding unsent items ---------
+# Real orders: #5958/#5966/#5976 were split New3PL (Precision) + BTK. Precision
+# sent its part on 5 Dec; BTK still has White Classic lid 70957 (+70959 on #5976).
+
+def sev(ln, today=D(2026, 12, 5)):
+    return s.evaluate(s.parse_order_line(ln), HOL, today, TZ, MAP, 2)
+
+
+L5958_NOW = ("#5958 | 2026-11-30T11:19:56Z | - | Split-Fulfilment | Customer | Y | "
+             "2026-12-05T04:37:48Z@SUCCESS@New3PL | New3PL | 1@BTK")
+L5958_BEFORE = ("#5958 | 2026-11-30T11:19:56Z | - | Split-Fulfilment | Customer | Y | - | New3PL | "
+                "2@New3PL;1@BTK")
+
+
+def test_outstanding_lists_every_warehouse():
+    r = s.parse_order_line(L5958_BEFORE)
+    assert r["outstanding"] == 3 and r["outstanding_locations"] == ["New3PL", "BTK"]
+    old = s.parse_order_line("#1 | 2026-11-30T11:19:56Z | - | - | Customer | Y | - | BTK | 1@New3PL")
+    assert old["outstanding_locations"] == ["New3PL"]          # single-warehouse format still reads
+    with pytest.raises(s.SweepError):
+        s.parse_order_line("#1 | 2026-11-30T11:19:56Z | - | - | Customer | Y | - | BTK | 1@BTK;oops")
+
+
+def test_part_sent_split_order_goes_to_warehouse_still_holding_items():
+    o = sev(L5958_NOW)
+    assert o.late and o.split and o.dispatched is None
+    assert o.tpls == ("BTK",) and o.tpl == "BTK"               # not Precision, which sent its part
+
+
+def test_unsent_split_order_is_recorded_under_both():
+    o = sev(L5958_BEFORE, today=D(2026, 12, 3))
+    assert o.late and o.split and o.tpls == ("BTK", "Precision") and o.tpl == "BTK + Precision"
+
+
+def test_single_warehouse_order_unchanged():
+    o = sev("#1 | 2026-11-30T11:19:56Z | - | - | Customer | Y | - | New3PL | 1@New3PL")
+    assert not o.split and o.tpl == "Precision"
+    done = sev("#2 | 2026-11-30T11:19:56Z | - | - | Customer | Y | 2026-12-04T00:00:00Z@SUCCESS@New3PL | New3PL | -")
+    assert not done.split and done.tpl == "Precision"
+
+
+def test_open_fault_log_row_3pl_corrected_and_btk_register_gets_it():
+    fl = s.build_state(FL, fl_values([fl_row(5958, status="1. Open – overdue")]), 498)
+    fl.rows[2][7] = "Precision"
+    o = {5958: sev(L5958_NOW)}
+    p = s.plan_sheet(fl, o, D(2026, 12, 5))
+    assert [(c.row, c.col, c.old, c.new) for c in p.changes] == [(2, 7, "Precision", "BTK")]
+    bt = s.build_state(BT, btk_values([btk_row(5008, disp="x")]), 500)
+    pb = s.plan_sheet(bt, o, D(2026, 12, 5))
+    assert [a.number for a in pb.appends] == [5958]
+    # Recorded under both: still goes to BTK's register; Fault Log H names both
+    both = {5958: sev(L5958_BEFORE, today=D(2026, 12, 3))}
+    assert [a.number for a in s.plan_sheet(bt, both, D(2026, 12, 3)).appends] == [5958]
+    assert s.new_row_cells(FL, 3, both[5958])[7] == {"stringValue": "BTK + Precision"}
+    # BTK's register rows never name the other warehouse
+    assert not s.check_never_mention("x", s.new_row_cells(BT, 3, both[5958]), CFG["btk_register"]["never_mention"])
+
+
+def test_3pl_not_rewritten_once_dispatched_or_for_unsplit_orders():
+    fl = s.build_state(FL, fl_values([fl_row(5958, disp="Mon 7 Dec 2026"),
+                                      fl_row(1, status="1. Open – overdue")]), 498)
+    fl.rows[2][7] = "Precision"
+    fl.rows[3][7] = "Somewhere"
+    o = {5958: sev(L5958_NOW), 1: sev("#1 | 2026-11-30T11:19:56Z | - | - | Customer | Y | - | New3PL | 1@New3PL")}
+    assert all(c.col != 7 for c in s.plan_sheet(fl, o, D(2026, 12, 5)).changes)
+
+
+def test_precision_only_split_remainder_stays_out_of_btk_register():
+    o = {7: sev("#7 | 2026-11-30T11:19:56Z | - | - | Customer | Y | "
+                "2026-12-01T00:00:00Z@SUCCESS@BTK | BTK | 1@New3PL")}
+    assert o[7].tpls == ("Precision",)
+    bt = s.build_state(BT, btk_values([btk_row(5008, disp="x")]), 500)
+    assert s.plan_sheet(bt, o, D(2026, 12, 5)).appends == []
