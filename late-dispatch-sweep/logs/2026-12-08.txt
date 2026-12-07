@@ -1,0 +1,77 @@
+=== Run at 2026-12-08 06:49 Melbourne: OK ===
+Late dispatch sweep, Tue 08 Dec 2026 (Melbourne), mode: live
+WARNING: no public holidays on or after today are listed in the sheets.
+Orders checked: 1034 placed in the last 30 days
+Excluded: cancelled 3
+Late orders in the window by 3PL: BTK 18, Precision 97
+New late orders by 3PL: BTK 1, Precision 1
+New rows: Fault Log 2, BTK 1
+Cells to update: Fault Log 25, BTK 25
+Unmapped locations: none
+
+== Order Fault Log / Late dispatch ==
+Add 2 row(s) from row 212:
+  row 212: #6019 | 3 Dec 2026 09:18 | received 4 Dec 2026 | due 7 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 213: #6028 | 3 Dec 2026 22:39 | received 4 Dec 2026 | due 7 Dec 2026 | part dispatched, 5 unit(s) still to ship | BTK | 1. Open – overdue
+Change 25 cell(s):
+  E189: (blank) -> 7 Dec 2026   (#5955 now fulfilled)
+  K189: 1. Open – overdue -> 4. Dispatched late   (#5955 now dispatched)
+  E190: (blank) -> 7 Dec 2026   (#5956 now fulfilled)
+  K190: 1. Open – overdue -> 4. Dispatched late   (#5956 now dispatched)
+  E191: (blank) -> 7 Dec 2026   (#5958 now fulfilled)
+  K191: 1. Open – overdue -> 4. Dispatched late   (#5958 now dispatched)
+  E192: (blank) -> 7 Dec 2026   (#5959 now fulfilled)
+  K192: 1. Open – overdue -> 4. Dispatched late   (#5959 now dispatched)
+  E194: (blank) -> 7 Dec 2026   (#5963 now fulfilled)
+  K194: 1. Open – overdue -> 4. Dispatched late   (#5963 now dispatched)
+  E195: (blank) -> 7 Dec 2026   (#5964 now fulfilled)
+  K195: 1. Open – overdue -> 4. Dispatched late   (#5964 now dispatched)
+  E196: (blank) -> 7 Dec 2026   (#5966 now fulfilled)
+  K196: 1. Open – overdue -> 4. Dispatched late   (#5966 now dispatched)
+  E198: (blank) -> 7 Dec 2026   (#5969 now fulfilled)
+  K198: 1. Open – overdue -> 4. Dispatched late   (#5969 now dispatched)
+  E199: (blank) -> 7 Dec 2026   (#5976 now fulfilled)
+  K199: 1. Open – overdue -> 4. Dispatched late   (#5976 now dispatched)
+  E204: (blank) -> 3 Dec 2026   (#5995 now fulfilled)
+  E209: (blank) -> 7 Dec 2026   (#5989 now fulfilled)
+  K209: 1. Open – overdue -> 4. Dispatched late   (#5989 now dispatched)
+  E210: (blank) -> 7 Dec 2026   (#6001 now fulfilled)
+  K210: 1. Open – overdue -> 4. Dispatched late   (#6001 now dispatched)
+  E211: (blank) -> 7 Dec 2026   (#6013 now fulfilled)
+  K211: 1. Open – overdue -> 4. Dispatched late   (#6013 now dispatched)
+  note: #5995 (row 204) dispatched 3 Dec 2026, on time by our calculation; Status not changed.
+
+== BTK Service Register / Late dispatch ==
+Add 1 row(s) from row 88:
+  row 88: #6028 | 3 Dec 2026 22:39 | received 4 Dec 2026 | due 7 Dec 2026 | part dispatched, 5 unit(s) still to ship | Not yet dispatched
+Change 25 cell(s):
+  F75: (blank) -> 7 Dec 2026   (#5955 now fulfilled)
+  I75: Not yet dispatched -> Dispatched late   (#5955 now dispatched)
+  F76: (blank) -> 7 Dec 2026   (#5956 now fulfilled)
+  I76: Not yet dispatched -> Dispatched late   (#5956 now dispatched)
+  F77: (blank) -> 7 Dec 2026   (#5959 now fulfilled)
+  I77: Not yet dispatched -> Dispatched late   (#5959 now dispatched)
+  F78: (blank) -> 7 Dec 2026   (#5963 now fulfilled)
+  I78: Not yet dispatched -> Dispatched late   (#5963 now dispatched)
+  F79: (blank) -> 7 Dec 2026   (#5964 now fulfilled)
+  I79: Not yet dispatched -> Dispatched late   (#5964 now dispatched)
+  F80: (blank) -> 7 Dec 2026   (#5969 now fulfilled)
+  I80: Not yet dispatched -> Dispatched late   (#5969 now dispatched)
+  F82: (blank) -> 7 Dec 2026   (#5958 now fulfilled)
+  I82: Not yet dispatched -> Dispatched late   (#5958 now dispatched)
+  F83: (blank) -> 7 Dec 2026   (#5966 now fulfilled)
+  I83: Not yet dispatched -> Dispatched late   (#5966 now dispatched)
+  F84: (blank) -> 7 Dec 2026   (#5976 now fulfilled)
+  I84: Not yet dispatched -> Dispatched late   (#5976 now dispatched)
+  F85: (blank) -> 7 Dec 2026   (#5989 now fulfilled)
+  I85: Not yet dispatched -> Dispatched late   (#5989 now dispatched)
+  F86: (blank) -> 7 Dec 2026   (#6001 now fulfilled)
+  I86: Not yet dispatched -> Dispatched late   (#6001 now dispatched)
+  F87: (blank) -> 7 Dec 2026   (#6013 now fulfilled)
+  I87: Not yet dispatched -> Dispatched late   (#6013 now dispatched)
+  A2: status as at 6 December 2026 -> status as at 8 December 2026   (status date)
+
+Writes needed: fault_log, btk
+Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows.
+Errors: get_spreadsheet returned no revisionId, so writes ran without a revision lock; read-back files built from the before files plus the changed cells in the read-back
+
