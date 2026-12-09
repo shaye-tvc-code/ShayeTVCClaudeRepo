@@ -1,0 +1,30 @@
+=== Run at 2026-12-10 06:45 Melbourne: OK ===
+Late dispatch sweep, Thu 10 Dec 2026 (Melbourne), mode: live
+WARNING: no public holidays on or after today are listed in the sheets.
+Orders checked: 1103 placed in the last 30 days
+Excluded: cancelled 3, no shippable items 1
+Late orders in the window by 3PL: BTK 15, Precision 101
+New late orders by 3PL: Precision 4
+New rows: Fault Log 4, BTK 0
+Cells to update: Fault Log 2, BTK 1
+Unmapped locations: none
+
+== Order Fault Log / Late dispatch ==
+Add 4 row(s) from row 214:
+  row 214: #6040 | 4 Dec 2026 17:00 | received 7 Dec 2026 | due 8 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 215: #6041 | 4 Dec 2026 19:19 | received 7 Dec 2026 | due 8 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 216: #6060 | 5 Dec 2026 16:06 | received 7 Dec 2026 | due 8 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 217: #6135 | 7 Dec 2026 21:35 | received 8 Dec 2026 | due 9 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+Change 2 cell(s):
+  E205: (blank) -> 8 Dec 2026   (#5999 now fulfilled)
+  K205: 1. Open – overdue -> 4. Dispatched late   (#5999 now dispatched)
+
+== BTK Service Register / Late dispatch ==
+Add: none
+Change 1 cell(s):
+  A2: status as at 8 December 2026 -> status as at 10 December 2026   (status date)
+
+Writes needed: fault_log, btk
+Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows.
+Errors: get_spreadsheet returned no revisionId, so writes ran without a revision lock; sheet reads taken as grid formattedValue (get_values output was inline, not saved to file)
+
