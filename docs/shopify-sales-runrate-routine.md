@@ -19,8 +19,11 @@ weekly run this is the Sunday just completed.
 
 ## Inputs
 
-- **Net sales**: from Shopify, via `run-analytics-query` (ShopifyQL) or the
-  Shopify Admin API analytics/orders data. Use `net_sales` semantics
+- **Net sales**: from Shopify, via ShopifyQL run through the Shopify
+  connector's `graphql_query` tool, e.g.
+  `{ shopifyqlQuery(query: "FROM sales SHOW net_sales, orders SINCE 2026-12-01 UNTIL 2026-12-07") { tableData { columns { name } rows } parseErrors } }`.
+  The connector no longer has `run-analytics-query` or
+  `get-inventory-levels`; don't look for them. Use `net_sales` semantics
   (gross sales minus discounts, returns, and refunds), not gross sales.
 - **Monthly target**: `config/monthly-sales-targets.json` in this repo
   (shaye-tvc-code/ShayeTVCClaudeRepo), read via the GitHub MCP tools
@@ -33,8 +36,9 @@ weekly run this is the Sunday just completed.
   also have a `stretch_targets` array of `YYYY-MM` keys and a
   `seasonalized_targets` object of `YYYY-MM` → number — see "Stretch
   targets" below for how these change Steps 1–3.
-- **Top products / AOV / inventory**: from Shopify analytics, orders, and
-  `get-inventory-levels`.
+- **Top products / AOV / inventory**: ShopifyQL via `graphql_query`
+  (`shopifyqlQuery`) for sales; stock from `graphql_query` on
+  `productVariants` (`inventoryQuantity`).
 - **Weekly Health Check (Step 5, weekly run only)**: Shopify Analytics
   sessions and sales data (see Step 5 for the exact fields), the Order
   Fault Log (Google Sheets spreadsheet `1B09oeIVXPdwKuBtc4UsSeF5_K5z_czdDgh7gUMw7xGk`,
@@ -115,8 +119,8 @@ The window depends on which trigger fired:
 For either window, cover:
 - Top selling products (by net sales and/or units) over the window.
 - Flag any product that is normally a top seller (appears in the trailing
-  30-day or prior-month top sellers list) but is out of stock — check via
-  `get-inventory-levels`.
+  30-day or prior-month top sellers list) but is out of stock — check `inventoryQuantity`
+  on its variants via `graphql_query`.
 - Note if a usually-top-selling product has slowed (lower rank or velocity
   vs. its trailing baseline).
 - Compare average order value (AOV = net sales / order count) for the
