@@ -1,0 +1,51 @@
+=== Run at 2026-12-12 06:48 Melbourne: OK ===
+Late dispatch sweep, Sat 12 Dec 2026 (Melbourne), mode: live
+WARNING: no public holidays on or after today are listed in the sheets.
+Orders checked: 1145 placed in the last 30 days
+Excluded: cancelled 3, no shippable items 1
+Late orders in the window by 3PL: BTK 12, Precision 124
+New late orders by 3PL: Precision 23
+New rows: Fault Log 23, BTK 0
+Cells to update: Fault Log 4, BTK 1
+Unmapped locations: none
+
+== Order Fault Log / Late dispatch ==
+Add 23 row(s) from row 218:
+  row 218: #5870 | 29 Nov 2026 18:55 | received 30 Nov 2026 | due 4 Dec 2026 | dispatched 11 Dec 2026 (+8 bd late, 9 bd after cut-off) | Precision | personalised (weekly batch) | 4. Dispatched late
+  row 219: #6099 | 6 Dec 2026 22:30 | received 7 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 220: #6139 | 8 Dec 2026 00:13 | received 8 Dec 2026 | due 10 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 221: #6142 | 8 Dec 2026 08:08 | received 9 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 222: #6145 | 8 Dec 2026 08:24 | received 9 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 223: #6146 | 8 Dec 2026 09:39 | received 9 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 224: #6148 | 8 Dec 2026 10:41 | received 9 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 225: #6151 | 8 Dec 2026 12:30 | received 9 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 226: #6164 | 8 Dec 2026 15:00 | received 9 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 227: #6165 | 8 Dec 2026 15:25 | received 9 Dec 2026 | due 10 Dec 2026 | part dispatched, 6 unit(s) still to ship | Precision | 1. Open – overdue
+  row 228: #6166 | 8 Dec 2026 15:25 | received 9 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 229: #6169 | 8 Dec 2026 16:31 | received 9 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 230: #6177 | 8 Dec 2026 21:19 | received 9 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 231: #6182 | 9 Dec 2026 02:11 | received 9 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 232: #6187 | 9 Dec 2026 11:15 | received 10 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 233: #6191 | 9 Dec 2026 12:13 | received 10 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 234: #6193 | 9 Dec 2026 12:29 | received 10 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 235: #6200 | 9 Dec 2026 14:53 | received 10 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 236: #6204 | 9 Dec 2026 16:22 | received 10 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 237: #6208 | 9 Dec 2026 17:49 | received 10 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 238: #6214 | 9 Dec 2026 21:04 | received 10 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 239: #6216 | 9 Dec 2026 21:06 | received 10 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 240: #6219 | 9 Dec 2026 22:37 | received 10 Dec 2026 | due 11 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+Change 4 cell(s):
+  E207: (blank) -> 11 Dec 2026   (#5796 now fulfilled)
+  K207: 1. Open – overdue -> 4. Dispatched late   (#5796 now dispatched)
+  E208: (blank) -> 11 Dec 2026   (#5946 now fulfilled)
+  K208: 1. Open – overdue -> 4. Dispatched late   (#5946 now dispatched)
+
+== BTK Service Register / Late dispatch ==
+Add: none
+Change 1 cell(s):
+  A2: status as at 10 December 2026 -> status as at 12 December 2026   (status date)
+
+Writes needed: fault_log, btk
+Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows.
+Errors: none
+
