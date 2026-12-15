@@ -1,0 +1,91 @@
+=== Run at 2026-12-16 06:48 Melbourne: OK ===
+Late dispatch sweep, Wed 16 Dec 2026 (Melbourne), mode: live
+WARNING: no public holidays on or after today are listed in the sheets.
+Orders checked: 1255 placed in the last 30 days (+3 older orders looked up for open rows)
+Excluded: cancelled 5, no shippable items 1
+Late orders in the window by 3PL: BTK 14, BTK + Precision 1, Precision 95
+New late orders by 3PL: BTK 2, BTK + Precision 1, Precision 25
+New rows: Fault Log 28, BTK 3
+Cells to update: Fault Log 32, BTK 5
+Unmapped locations: none
+
+== Order Fault Log / Late dispatch ==
+Add 28 row(s) from row 241:
+  row 241: #6223 | 10 Dec 2026 00:38 | received 10 Dec 2026 | due 14 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 242: #6237 | 10 Dec 2026 18:31 | received 11 Dec 2026 | due 14 Dec 2026 | dispatched 15 Dec 2026 (+1 bd late, 2 bd after cut-off) | Precision | 4. Dispatched late
+  row 243: #6253 | 11 Dec 2026 12:31 | received 14 Dec 2026 | due 15 Dec 2026 | part dispatched, 4 unit(s) still to ship | Precision | 1. Open – overdue
+  row 244: #6258 | 11 Dec 2026 14:33 | received 14 Dec 2026 | due 15 Dec 2026 | part dispatched, 2 unit(s) still to ship | Precision | 1. Open – overdue
+  row 245: #6273 | 11 Dec 2026 19:18 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 246: #6275 | 11 Dec 2026 19:52 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 247: #6278 | 11 Dec 2026 20:20 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 248: #6290 | 12 Dec 2026 02:41 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 249: #6297 | 12 Dec 2026 09:22 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 250: #6298 | 12 Dec 2026 09:28 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 251: #6304 | 12 Dec 2026 12:13 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 252: #6327 | 12 Dec 2026 18:10 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 253: #6331 | 12 Dec 2026 20:27 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 254: #6335 | 12 Dec 2026 22:00 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 255: #6338 | 12 Dec 2026 23:17 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 256: #6342 | 13 Dec 2026 00:19 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 257: #6345 | 13 Dec 2026 07:43 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 258: #6349 | 13 Dec 2026 09:36 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 259: #6350 | 13 Dec 2026 09:36 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | BTK | 1. Open – overdue
+  row 260: #6351 | 13 Dec 2026 09:36 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 261: #6352 | 13 Dec 2026 09:37 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 262: #6355 | 13 Dec 2026 09:56 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 263: #6356 | 13 Dec 2026 11:15 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | BTK | 1. Open – overdue
+  row 264: #6371 | 13 Dec 2026 16:45 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 265: #6373 | 13 Dec 2026 17:45 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 266: #6389 | 13 Dec 2026 21:29 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 267: #6396 | 13 Dec 2026 21:56 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | BTK + Precision | 1. Open – overdue
+  row 268: #6398 | 13 Dec 2026 22:18 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+Change 32 cell(s):
+  E7: (blank) -> 14 Dec 2026   (#5231 now fulfilled)
+  K7: 1. Open – overdue -> 4. Dispatched late   (#5231 now dispatched)
+  E178: (blank) -> 14 Dec 2026   (#5746 now fulfilled)
+  K178: 1. Open – overdue -> 4. Dispatched late   (#5746 now dispatched)
+  E193: (blank) -> 15 Dec 2026   (#5961 now fulfilled)
+  K193: 1. Open – overdue -> 4. Dispatched late   (#5961 now dispatched)
+  E201: (blank) -> 14 Dec 2026   (#5980 now fulfilled)
+  K201: 1. Open – overdue -> 4. Dispatched late   (#5980 now dispatched)
+  E203: (blank) -> 14 Dec 2026   (#5992 now fulfilled)
+  K203: 1. Open – overdue -> 4. Dispatched late   (#5992 now dispatched)
+  E221: (blank) -> 14 Dec 2026   (#6142 now fulfilled)
+  K221: 1. Open – overdue -> 4. Dispatched late   (#6142 now dispatched)
+  E222: (blank) -> 14 Dec 2026   (#6145 now fulfilled)
+  K222: 1. Open – overdue -> 4. Dispatched late   (#6145 now dispatched)
+  E223: (blank) -> 14 Dec 2026   (#6146 now fulfilled)
+  K223: 1. Open – overdue -> 4. Dispatched late   (#6146 now dispatched)
+  E224: (blank) -> 14 Dec 2026   (#6148 now fulfilled)
+  K224: 1. Open – overdue -> 4. Dispatched late   (#6148 now dispatched)
+  E225: (blank) -> 14 Dec 2026   (#6151 now fulfilled)
+  K225: 1. Open – overdue -> 4. Dispatched late   (#6151 now dispatched)
+  E226: (blank) -> 14 Dec 2026   (#6164 now fulfilled)
+  K226: 1. Open – overdue -> 4. Dispatched late   (#6164 now dispatched)
+  E228: (blank) -> 14 Dec 2026   (#6166 now fulfilled)
+  K228: 1. Open – overdue -> 4. Dispatched late   (#6166 now dispatched)
+  E229: (blank) -> 14 Dec 2026   (#6169 now fulfilled)
+  K229: 1. Open – overdue -> 4. Dispatched late   (#6169 now dispatched)
+  E230: (blank) -> 14 Dec 2026   (#6177 now fulfilled)
+  K230: 1. Open – overdue -> 4. Dispatched late   (#6177 now dispatched)
+  E231: (blank) -> 14 Dec 2026   (#6182 now fulfilled)
+  K231: 1. Open – overdue -> 4. Dispatched late   (#6182 now dispatched)
+  E236: (blank) -> 15 Dec 2026   (#6204 now fulfilled)
+  K236: 1. Open – overdue -> 4. Dispatched late   (#6204 now dispatched)
+
+== BTK Service Register / Late dispatch ==
+Add 3 row(s) from row 89:
+  row 89: #6350 | 13 Dec 2026 09:36 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Not yet dispatched
+  row 90: #6356 | 13 Dec 2026 11:15 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Not yet dispatched
+  row 91: #6396 | 13 Dec 2026 21:56 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Not yet dispatched
+Change 5 cell(s):
+  F70: (blank) -> 14 Dec 2026   (#5231 now fulfilled)
+  I70: Not yet dispatched -> Dispatched late   (#5231 now dispatched)
+  F74: (blank) -> 14 Dec 2026   (#5746 now fulfilled)
+  I74: Not yet dispatched -> Dispatched late   (#5746 now dispatched)
+  A2: status as at 14 December 2026 -> status as at 16 December 2026   (status date)
+
+Writes needed: fault_log, btk
+Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows.
+Errors: Connector returned no revisionId, so writes ran without writeControl; one tag containing ' | ' (#6313) written with '/' to keep orders.txt parseable; LAT-20261104-1443 row not found in Shopify.
+
