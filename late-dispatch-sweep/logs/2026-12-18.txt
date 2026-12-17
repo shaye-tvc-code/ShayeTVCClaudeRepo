@@ -1,0 +1,53 @@
+=== Run at 2026-12-18 06:47 Melbourne: OK ===
+Late dispatch sweep, Fri 18 Dec 2026 (Melbourne), mode: live
+WARNING: no public holidays on or after today are listed in the sheets.
+Orders checked: 1239 placed in the last 30 days (+2 older orders looked up for open rows)
+Excluded: cancelled 5, no shippable items 1
+Late orders in the window by 3PL: BTK 22, BTK + Precision 1, Precision 97
+New late orders by 3PL: BTK 7, Precision 7
+New rows: Fault Log 14, BTK 9
+Cells to update: Fault Log 2, BTK 2
+Unmapped locations: none
+
+== Order Fault Log / Late dispatch ==
+Add 14 row(s) from row 269:
+  row 269: #6411 | 14 Dec 2026 08:39 | received 14 Dec 2026 | due 16 Dec 2026 | not dispatched | BTK | 1. Open – overdue
+  row 270: #6413 | 14 Dec 2026 09:33 | received 14 Dec 2026 | due 16 Dec 2026 | not dispatched | BTK | 1. Open – overdue
+  row 271: #6414 | 14 Dec 2026 09:37 | received 14 Dec 2026 | due 16 Dec 2026 | not dispatched | BTK | 1. Open – overdue
+  row 272: #6418 | 14 Dec 2026 10:37 | received 14 Dec 2026 | due 16 Dec 2026 | not dispatched | BTK | 1. Open – overdue
+  row 273: #6427 | 14 Dec 2026 12:37 | received 15 Dec 2026 | due 16 Dec 2026 | not dispatched | BTK | 1. Open – overdue
+  row 274: #6446 | 14 Dec 2026 17:03 | received 15 Dec 2026 | due 16 Dec 2026 | not dispatched | BTK | 1. Open – overdue
+  row 275: #6447 | 14 Dec 2026 17:03 | received 15 Dec 2026 | due 16 Dec 2026 | not dispatched | BTK | 1. Open – overdue
+  row 276: #6454 | 14 Dec 2026 18:47 | received 15 Dec 2026 | due 16 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 277: #6465 | 14 Dec 2026 20:34 | received 15 Dec 2026 | due 16 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 278: #6491 | 14 Dec 2026 23:41 | received 15 Dec 2026 | due 16 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 279: #6492 | 14 Dec 2026 23:43 | received 15 Dec 2026 | due 16 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 280: #6496 | 15 Dec 2026 00:03 | received 15 Dec 2026 | due 17 Dec 2026 | part dispatched, 9 unit(s) still to ship | Precision | 1. Open – overdue
+  row 281: #6515 | 15 Dec 2026 15:58 | received 16 Dec 2026 | due 17 Dec 2026 | part dispatched, 3 unit(s) still to ship | Precision | 1. Open – overdue
+  row 282: #6527 | 15 Dec 2026 22:26 | received 16 Dec 2026 | due 17 Dec 2026 | part dispatched, 3 unit(s) still to ship | Precision | 1. Open – overdue
+Change 2 cell(s):
+  E167: (blank) -> 25 Nov 2026   (#5459 now fulfilled)
+  E213: (blank) -> 5 Dec 2026   (#6028 now fulfilled)
+  note: #5459 (row 167) dispatched 25 Nov 2026, on time by our calculation; Status not changed.
+  note: #6028 (row 213) dispatched 5 Dec 2026, on time by our calculation; Status not changed.
+
+== BTK Service Register / Late dispatch ==
+Add 9 row(s) from row 92:
+  row 92: #6338 | 12 Dec 2026 23:17 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Not yet dispatched
+  row 93: #6345 | 13 Dec 2026 07:43 | received 14 Dec 2026 | due 15 Dec 2026 | not dispatched | Not yet dispatched
+  row 94: #6411 | 14 Dec 2026 08:39 | received 14 Dec 2026 | due 16 Dec 2026 | not dispatched | Not yet dispatched
+  row 95: #6413 | 14 Dec 2026 09:33 | received 14 Dec 2026 | due 16 Dec 2026 | not dispatched | Not yet dispatched
+  row 96: #6414 | 14 Dec 2026 09:37 | received 14 Dec 2026 | due 16 Dec 2026 | not dispatched | Not yet dispatched
+  row 97: #6418 | 14 Dec 2026 10:37 | received 14 Dec 2026 | due 16 Dec 2026 | not dispatched | Not yet dispatched
+  row 98: #6427 | 14 Dec 2026 12:37 | received 15 Dec 2026 | due 16 Dec 2026 | not dispatched | Not yet dispatched
+  row 99: #6446 | 14 Dec 2026 17:03 | received 15 Dec 2026 | due 16 Dec 2026 | not dispatched | Not yet dispatched
+  row 100: #6447 | 14 Dec 2026 17:03 | received 15 Dec 2026 | due 16 Dec 2026 | not dispatched | Not yet dispatched
+Change 2 cell(s):
+  F88: (blank) -> 5 Dec 2026   (#6028 now fulfilled)
+  A2: status as at 16 December 2026 -> status as at 18 December 2026   (status date)
+  note: #6028 (row 88) dispatched 5 Dec 2026, on time by our calculation; Status not changed.
+
+Writes needed: fault_log, btk
+Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows.
+Errors: Connector returned no revisionId, so writes ran without writeControl; one tag containing ' | ' (#6313) written with '/' to keep orders.txt parseable; LAT-20261104-1443 row not found in Shopify.
+
