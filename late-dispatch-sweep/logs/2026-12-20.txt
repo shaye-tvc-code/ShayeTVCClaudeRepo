@@ -1,0 +1,48 @@
+=== Run at 2026-12-20 06:47 Melbourne: OK ===
+Late dispatch sweep, Sun 20 Dec 2026 (Melbourne), mode: live
+WARNING: no public holidays on or after today are listed in the sheets.
+Orders checked: 1216 placed in the last 30 days (+3 older orders looked up for open rows)
+Excluded: cancelled 9, no shippable items 1
+Late orders in the window by 3PL: BTK 20, Precision 94
+New late orders by 3PL: BTK 1, Precision 9
+New rows: Fault Log 10, BTK 1
+Cells to update: Fault Log 8, BTK 3
+Unmapped locations: none
+
+== Order Fault Log / Late dispatch ==
+Add 10 row(s) from row 283:
+  row 283: #6195 | 9 Dec 2026 13:16 | received 10 Dec 2026 | due 18 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 284: #6218 | 9 Dec 2026 21:43 | received 10 Dec 2026 | due 18 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 285: #6235 | 10 Dec 2026 17:13 | received 11 Dec 2026 | due 18 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 286: #6296 | 12 Dec 2026 09:10 | received 14 Dec 2026 | due 18 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 287: #6334 | 12 Dec 2026 20:54 | received 14 Dec 2026 | due 18 Dec 2026 | not dispatched | Precision | personalised (weekly batch) | 1. Open – overdue
+  row 288: #6494 | 14 Dec 2026 23:55 | received 15 Dec 2026 | due 18 Dec 2026 | part dispatched, 1 unit(s) still to ship | BTK | personalised (weekly batch) | 1. Open – overdue
+  row 289: #6533 | 16 Dec 2026 06:45 | received 17 Dec 2026 | due 18 Dec 2026 | part dispatched, 6 unit(s) still to ship | Precision | 1. Open – overdue
+  row 290: #6537 | 16 Dec 2026 08:03 | received 17 Dec 2026 | due 18 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 291: #6540 | 16 Dec 2026 09:24 | received 17 Dec 2026 | due 18 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 292: #6548 | 16 Dec 2026 13:50 | received 17 Dec 2026 | due 18 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+Change 8 cell(s):
+  L214: (blank) -> Cancelled in Shopify 19 Dec 2026   (#6040 cancelled)
+  E248: (blank) -> 18 Dec 2026   (#6290 now fulfilled)
+  K248: 1. Open – overdue -> 4. Dispatched late   (#6290 now dispatched)
+  L259: (blank) -> Cancelled in Shopify 19 Dec 2026   (#6350 cancelled)
+  L263: (blank) -> Cancelled in Shopify 18 Dec 2026   (#6356 cancelled)
+  E267: (blank) -> 18 Dec 2026   (#6396 now fulfilled)
+  K267: 1. Open – overdue -> 4. Dispatched late   (#6396 now dispatched)
+  L269: (blank) -> Cancelled in Shopify 18 Dec 2026   (#6411 cancelled)
+
+== BTK Service Register / Late dispatch ==
+Add 1 row(s) from row 101:
+  row 101: #6494 | 14 Dec 2026 23:55 | received 15 Dec 2026 | due 18 Dec 2026 | part dispatched, 1 unit(s) still to ship | Not yet dispatched
+Change 3 cell(s):
+  F91: (blank) -> 18 Dec 2026   (#6396 now fulfilled)
+  I91: Not yet dispatched -> Dispatched late   (#6396 now dispatched)
+  A2: status as at 18 December 2026 -> status as at 20 December 2026   (status date)
+  note: #6350 (row 89) was cancelled in Shopify on 19 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6356 (row 90) was cancelled in Shopify on 18 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6411 (row 94) was cancelled in Shopify on 18 Dec 2026; left unchanged (this tab has no notes column we may write).
+
+Writes needed: fault_log, btk
+Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows.
+Errors: Two tags on 4 orders contained ' | '; replaced with ' / ' in orders.txt so the line format parses (tags only affect Personalisation/test/b2b matching, so no effect on results). Sheets connector returned no revisionId, so writes went without writeControl.
+
