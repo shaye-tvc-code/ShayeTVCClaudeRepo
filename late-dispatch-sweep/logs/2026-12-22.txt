@@ -1,0 +1,30 @@
+=== Run at 2026-12-22 06:44 Melbourne: OK ===
+Late dispatch sweep, Tue 22 Dec 2026 (Melbourne), mode: live
+WARNING: no public holidays on or after today are listed in the sheets.
+Orders checked: 1177 placed in the last 30 days (+3 older orders looked up for open rows)
+Excluded: cancelled 9, no shippable items 1
+Late orders in the window by 3PL: BTK 20, Precision 96
+New late orders by 3PL: Precision 3
+New rows: Fault Log 3, BTK 0
+Cells to update: Fault Log 0, BTK 1
+Unmapped locations: none
+
+== Order Fault Log / Late dispatch ==
+Add 3 row(s) from row 293:
+  row 293: #6565 | 17 Dec 2026 04:53 | received 17 Dec 2026 | due 21 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 294: #6567 | 17 Dec 2026 08:18 | received 18 Dec 2026 | due 21 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 295: #6580 | 17 Dec 2026 17:17 | received 18 Dec 2026 | due 21 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+Change: none
+
+== BTK Service Register / Late dispatch ==
+Add: none
+Change 1 cell(s):
+  A2: status as at 20 December 2026 -> status as at 22 December 2026   (status date)
+  note: #6350 (row 89) was cancelled in Shopify on 19 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6356 (row 90) was cancelled in Shopify on 18 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6411 (row 94) was cancelled in Shopify on 18 Dec 2026; left unchanged (this tab has no notes column we may write).
+
+Writes needed: fault_log, btk
+Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows.
+Errors: none
+
