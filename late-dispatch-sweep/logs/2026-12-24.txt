@@ -1,0 +1,80 @@
+=== Run at 2026-12-24 06:45 Melbourne: OK ===
+Late dispatch sweep, Thu 24 Dec 2026 (Melbourne), mode: live
+WARNING: no public holidays on or after today are listed in the sheets.
+Orders checked: 1112 placed in the last 30 days (+3 older orders looked up for open rows)
+Excluded: cancelled 9, no shippable items 2
+Late orders in the window by 3PL: BTK 20, Precision 88
+New late orders by 3PL: BTK 1, Precision 1
+New rows: Fault Log 2, BTK 1
+Cells to update: Fault Log 41, BTK 8
+Unmapped locations: none
+
+== Order Fault Log / Late dispatch ==
+Add 2 row(s) from row 296:
+  row 296: #6641 | 20 Dec 2026 04:00 | received 21 Dec 2026 | due 22 Dec 2026 | not dispatched | Precision | 1. Open – overdue
+  row 297: #6664 | 21 Dec 2026 12:11 | received 22 Dec 2026 | due 23 Dec 2026 | not dispatched | BTK | 1. Open – overdue
+Change 41 cell(s):
+  E145: (blank) -> 22 Dec 2026   (#5356 now fulfilled)
+  K145: 1. Open – overdue -> 4. Dispatched late   (#5356 now dispatched)
+  E212: (blank) -> 22 Dec 2026   (#6019 now fulfilled)
+  K212: 1. Open – overdue -> 4. Dispatched late   (#6019 now dispatched)
+  E217: (blank) -> 22 Dec 2026   (#6135 now fulfilled)
+  K217: 1. Open – overdue -> 4. Dispatched late   (#6135 now dispatched)
+  E243: (blank) -> 22 Dec 2026   (#6253 now fulfilled)
+  K243: 1. Open – overdue -> 4. Dispatched late   (#6253 now dispatched)
+  E245: (blank) -> 22 Dec 2026   (#6273 now fulfilled)
+  K245: 1. Open – overdue -> 4. Dispatched late   (#6273 now dispatched)
+  E253: (blank) -> 22 Dec 2026   (#6331 now fulfilled)
+  K253: 1. Open – overdue -> 4. Dispatched late   (#6331 now dispatched)
+  E254: (blank) -> 22 Dec 2026   (#6335 now fulfilled)
+  K254: 1. Open – overdue -> 4. Dispatched late   (#6335 now dispatched)
+  E255: (blank) -> 22 Dec 2026   (#6338 now fulfilled)
+  K255: 1. Open – overdue -> 4. Dispatched late   (#6338 now dispatched)
+  E258: (blank) -> 22 Dec 2026   (#6349 now fulfilled)
+  K258: 1. Open – overdue -> 4. Dispatched late   (#6349 now dispatched)
+  E260: (blank) -> 22 Dec 2026   (#6351 now fulfilled)
+  K260: 1. Open – overdue -> 4. Dispatched late   (#6351 now dispatched)
+  E262: (blank) -> 22 Dec 2026   (#6355 now fulfilled)
+  K262: 1. Open – overdue -> 4. Dispatched late   (#6355 now dispatched)
+  E265: (blank) -> 22 Dec 2026   (#6373 now fulfilled)
+  K265: 1. Open – overdue -> 4. Dispatched late   (#6373 now dispatched)
+  E274: (blank) -> 22 Dec 2026   (#6446 now fulfilled)
+  K274: 1. Open – overdue -> 4. Dispatched late   (#6446 now dispatched)
+  E275: (blank) -> 22 Dec 2026   (#6447 now fulfilled)
+  K275: 1. Open – overdue -> 4. Dispatched late   (#6447 now dispatched)
+  E278: (blank) -> 22 Dec 2026   (#6491 now fulfilled)
+  K278: 1. Open – overdue -> 4. Dispatched late   (#6491 now dispatched)
+  E279: (blank) -> 22 Dec 2026   (#6492 now fulfilled)
+  K279: 1. Open – overdue -> 4. Dispatched late   (#6492 now dispatched)
+  E280: (blank) -> 22 Dec 2026   (#6496 now fulfilled)
+  K280: 1. Open – overdue -> 4. Dispatched late   (#6496 now dispatched)
+  E288: (blank) -> 18 Dec 2026   (#6494 now fulfilled)
+  E292: (blank) -> 22 Dec 2026   (#6548 now fulfilled)
+  K292: 1. Open – overdue -> 4. Dispatched late   (#6548 now dispatched)
+  E294: (blank) -> 22 Dec 2026   (#6567 now fulfilled)
+  K294: 1. Open – overdue -> 4. Dispatched late   (#6567 now dispatched)
+  E295: (blank) -> 22 Dec 2026   (#6580 now fulfilled)
+  K295: 1. Open – overdue -> 4. Dispatched late   (#6580 now dispatched)
+  note: #6494 (row 288) dispatched 18 Dec 2026, on time by our calculation; Status not changed.
+
+== BTK Service Register / Late dispatch ==
+Add 1 row(s) from row 102:
+  row 102: #6664 | 21 Dec 2026 12:11 | received 22 Dec 2026 | due 23 Dec 2026 | not dispatched | Not yet dispatched
+Change 8 cell(s):
+  F92: (blank) -> 22 Dec 2026   (#6338 now fulfilled)
+  I92: Not yet dispatched -> Dispatched late   (#6338 now dispatched)
+  F99: (blank) -> 22 Dec 2026   (#6446 now fulfilled)
+  I99: Not yet dispatched -> Dispatched late   (#6446 now dispatched)
+  F100: (blank) -> 22 Dec 2026   (#6447 now fulfilled)
+  I100: Not yet dispatched -> Dispatched late   (#6447 now dispatched)
+  F101: (blank) -> 18 Dec 2026   (#6494 now fulfilled)
+  A2: status as at 22 December 2026 -> status as at 24 December 2026   (status date)
+  note: #6350 (row 89) was cancelled in Shopify on 19 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6356 (row 90) was cancelled in Shopify on 18 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6411 (row 94) was cancelled in Shopify on 18 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6494 (row 101) dispatched 18 Dec 2026, on time by our calculation; Status not changed.
+
+Writes needed: fault_log, btk
+Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows.
+Errors: none
+
