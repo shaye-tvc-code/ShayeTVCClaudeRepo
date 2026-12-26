@@ -54,12 +54,13 @@ Config entries that only served these retired parts (`successors`, `no_successor
   - An **open part** has status OPEN, IN_PROGRESS, SCHEDULED or ON_HOLD, with remaining quantity above 0.
   - Ignore cancelled orders, cancelled parts, and every order in `order_watch.ignore_orders`.
 - **Personalised item** on an order: the product is a Personalised twin, or the line has a property whose name doesn't start with `_` and contains one of `order_watch.personalisation_property_keywords` (any capitalisation), such as `Personalisation: DC`.
-- **Due date** for an order: 2 business days after the order date (Adelaide time; weekends excluded).
+- **Due date** for an order: 2 business days after the order date (Adelaide time). Business days exclude weekends and national public holidays (25 Dec, 26 Dec or its substitute Monday, 1 Jan, 26 Jan, Good Friday, Easter Monday, 25 Apr).
+- **Negative Available** (oversold) is reported as "0 (oversold by N)", never as a negative number.
 - **Dates**: Adelaide time, written as `2 Nov 2026`.
 - **Links**: product admin `https://admin.shopify.com/store/<store handle>/products/<numeric id>`; order admin `https://admin.shopify.com/store/<store handle>/orders/<numeric id>`; storefront = the product's `onlineStoreUrl`. Never make up a URL.
 - **Every email:**
   - Send from `send_from_account`, to `daily_email.to` (Shaye only).
-  - Subjects use plain ASCII (`-`, not `–`), except the morning email subject below.
+  - Subjects use plain ASCII (`-`, not `–`), except these three, which keep their en dash exactly: `Daily stock watch – <date> – <n> decision(s)`, `REQUIRES ATTENTION – Personalised twin stock at BTK` and `Order to fix now – <order #>`.
   - End with "Thanks,\nClaude" and the footnote: `This is an automated Claude Code routine. For feedback or questions, contact Shaye (shaye@vergecollective.com.au).`
   - This routine emails **nobody except Shaye**. No email to Joseph, Dave, Annalise or BTK.
 
@@ -81,7 +82,7 @@ Before reporting an item, check whether it was already reported, using the lates
 
 Personalised twins must be stocked at New3PL only. A twin that still has a BTK inventory level can be routed to BTK, which can't personalise.
 
-1. Re-derive the twins from Shopify every run: products whose title starts with the word "Personalised", or that carry the exact, case-sensitive tag `Personalised`. Never match `Personalise` or `Can be personalised`: those are standard products. Check every variant.
+1. Re-derive the twins from Shopify every run: ACTIVE products whose title starts with the word "Personalised", or that carry the exact, case-sensitive tag `Personalised`. Never match `Personalise` or `Can be personalised`: those are standard products. Check every variant.
 2. For each twin with a BTK inventory level (by location ID), read BTK `available`, `on_hand` and `committed`.
 3. **Never change it.** No `inventoryDeactivate` or any other inventory mutation. Flag it as **REQUIRES ATTENTION**:
    - product, SKU, admin link, BTK on hand and committed;
@@ -120,8 +121,9 @@ New3PL is the only dispatch warehouse, so any order part still at BTK needs chec
   - Say: the order, its date, days overdue, the items waiting at BTK, and for each item New3PL Available for that exact listing (Available only; Incoming and in-transit don't count).
   - What to do: "Check with BTK whether it has been dispatched." Then, only if New3PL Available covers every item on the BTK part: "If not, you can move the BTK part to New3PL (⋯ on the BTK section, Change location, New3PL)." Otherwise: "If not, contact the customer or wait for stock." The routine never moves it.
 - **B2. Dispatched by BTK without tracking.**
-  - Trigger: a successful fulfilment at BTK, created in the last 30 days, with no tracking number.
-  - What to do: "Ask BTK for the tracking number and add it in Shopify."
+  - Trigger: a successful fulfilment at BTK, created in the last 30 days, with no tracking number, where at least one fulfilled line requires shipping (skip gift-card-only and other non-shipping fulfilments).
+  - Report all B2 orders together as **one list** (order number, fulfilment date and admin link), counted as 1 decision, not one block each.
+  - What to do: "Ask BTK for the tracking numbers and add them in Shopify."
 - **B3. Personalised order at BTK.**
   - Trigger: an open part at BTK contains a Personalised item.
   - Say: the item and personalisation text, and New3PL Available for that exact Personalised listing.
@@ -131,7 +133,7 @@ New3PL is the only dispatch warehouse, so any order part still at BTK needs chec
   - Why: New3PL is the only dispatch warehouse, so a new order at BTK means Shopify's routing or BTK's stock records need checking.
   - Say: the order and items, and whether each product still has an active BTK inventory level.
   - What to do: "Check Shopify order routing and BTK stock records, then decide whether to move this part to New3PL."
-- An order can be under several checks: put them in one block. List order blocks most urgent first: B3, B1, B4, B2.
+- An order under several of B1, B3 and B4 gets one block. List blocks most urgent first: B3, B1, B4, then the B2 list.
 
 ### G6. Daytime order check (CONFIRMATIONS ONLY runs)
 
@@ -187,7 +189,7 @@ A W1 or W2 item is new if it's active today and not in `w_reported`. Only new it
 ### F1. Who and when
 
 - One email per FULL run, from `send_from_account` to `daily_email.to` (Shaye only, no cc).
-- Subject: `Daily stock watch – <date> – <n> decision(s)`, where n = the number of blocks below (twin flags, SKU confirmations listed, BTK order blocks, W1 products, plus 1 for the W2 list if it has anything new). This subject keeps the en dash.
+- Subject: `Daily stock watch – <date> – <n> decision(s)`, where n = the number of blocks below (twin flags, SKU confirmations listed, B1/B3/B4 order blocks, W1 products, plus 1 for the B2 list and 1 for the W2 list if either has anything). This subject keeps the en dash.
 - Only send if there is at least one item. Nothing → no email.
 - If a step failed, still send what the others found and add a line saying which check didn't run.
 
