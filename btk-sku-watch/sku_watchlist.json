@@ -3,6 +3,8 @@
   "_mode_options": "chat_test = simulate everything in a chat, send/change nothing | live_test = everything real (incl. Shopify SKU change), every email labelled as a test | live = normal operation",
   "shopify_location": "BTK",
   "precision_location": "New3PL",
+  "dispatch_warehouse": "New3PL",
+  "_dispatch_note": "From 26 Dec 2026 New3PL (Precision) is the only dispatch warehouse. BTK is only watched for orders still assigned to it. Entries used only by the retired BTK run-down (successors, no_successor, warning_threshold_available, sku_change_notify_cc, done_reply_cc, personalised_balance pairs, order_watch.earmarked_for_precision, personalisation_watch) are kept for reference; see ROUTINE_PROMPT.md.",
   "warning_threshold_available": 2,
   "send_from_account": "shaye@vergecollective.com.au",
   "joseph_email": "joseph@stackersau.com.au",
@@ -67,7 +69,7 @@
     "Z73754"
   ],
   "daily_email": {
-    "_note": "One 6 am email to Shaye only: JB/80402 notices and the pair balance alerts. Joseph only gets approval requests, DONE replies (in those threads) and Asana tasks.",
+    "_note": "One 6 am email to Shaye only. Nobody else gets emails from this routine since 26 Dec 2026.",
     "to": "shaye@vergecollective.com.au",
     "cc": []
   },
