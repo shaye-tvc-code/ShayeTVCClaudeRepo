@@ -1,21 +1,26 @@
 # Routine: Stackers eComm Sales Run Rate
 
-This is the full spec executed by the scheduled Claude trigger. It is also
-the source of truth for the trigger's prompt — if you change behavior here,
-update the trigger's prompt to match (`mcp__Claude_Code_Remote__update_trigger`
-doesn't support editing the prompt directly; delete and recreate the trigger,
-or ask Claude to do it).
+This is the full spec for the scheduled task "Stackers Sales Run Rate –
+Weekly (Mon-Sun)" (`trig_01MnEpZd4vau2NeS1FT4Jceh`). The task's prompt holds
+its own copy, so a change goes in both places. Edit the prompt in place with
+`update_trigger`; don't delete and recreate the task.
+
+Plain-English explainer: the "Stackers Sales Run Rate" tab of the Google Doc
+"Routines and Automations" (internal, never share with BTK):
+https://docs.google.com/document/d/1ONyBG2WuVbE0WP13OhEEGIhaj01A9Ie7CfTR_jOxaos/edit .
+**Whenever this routine or its config changes, update that tab and its "Last
+updated" date.**
 
 ## Schedule
 
-| Trigger | Cron (local, Australia/Sydney) | Reporting window for Step 4 |
-|---|---|---|
-| Weekday | Tue, Wed, Thu, Fri @ 6:00am | Week-to-date (since Monday) and month-to-date trends |
-| Weekly  | Mon @ 6:00am | Full preceding week (Monday–Sunday), framed as a weekly recap |
+One task: Mondays, 5:43am Australia/Sydney (scheduled in Sydney time, so
+daylight saving is automatic). The Tuesday–Friday edition was switched off on
+17 Dec 2026.
 
-Cumulative figures (Steps 1–3) always cover month-to-date through the most
-recently completed trading day, regardless of which trigger fired — for the
-weekly run this is the Sunday just completed.
+The report reflects on the previous week: the Monday–Sunday that ended
+yesterday. The **report month** is the month containing that Sunday. When the
+1st is a Monday, the report covers the full month just finished, not the new
+one. Month-to-date runs from the 1st of the report month through that Sunday.
 
 ## Inputs
 
@@ -25,21 +30,28 @@ weekly run this is the Sunday just completed.
   The connector no longer has `run-analytics-query` or
   `get-inventory-levels`; don't look for them. Use `net_sales` semantics
   (gross sales minus discounts, returns, and refunds), not gross sales.
-- **Monthly target**: `config/monthly-sales-targets.json` in this repo
-  (shaye-tvc-code/ShayeTVCClaudeRepo), read via the GitHub MCP tools
-  (`get_file_contents`). Keyed by `YYYY-MM`, values in the currency given
-  by the file's `currency` field. If there's no entry for the current
-  month, state this explicitly in the email instead of fabricating a
-  number, and skip Steps 1–3's target-relative math. New months' targets
-  get added by the user telling Claude the number in chat, which commits
-  it to this file — there is no Shopify metafield involved. The file may
-  also have a `stretch_targets` array of `YYYY-MM` keys and a
-  `seasonalized_targets` object of `YYYY-MM` → number — see "Stretch
-  targets" below for how these change Steps 1–3.
+- **Targets**: read live, on every run, from the "CY27 targets and forecast"
+  Google Sheet `1gJcbC65KvdJAOQDdyjxcbpwS_RBLnDOA3HQ2qPa1KAM`, tab `Sheet1`,
+  range `A1:T40`. Never reuse figures from an earlier run. Find rows by their
+  column B labels, because rows can move:
+  - **Stretch target**: the row starting "eComm" under "STRETCH TARGETS".
+  - **Forecast**: the row "eComm" under "Forecast per run rate" (not the
+    annual figure under "RUN RATE AS AT").
+  - Month columns: C–N are Jan–Dec 2027, O–T are Jan–Jun 2028. Check the
+    month name in that block's header row matches.
+  - Ignore the Wholesale rows. Never write to this sheet. C2 is its "Last
+    updated" date; quote it in the email if it's filled in.
+  - **Re-read the two figures immediately before sending.** If either
+    changed, recalculate and update the email first.
+- **Months before Jan 2027, or if the sheet can't be read after one retry**:
+  use `config/monthly-sales-targets.json` in this repo, keyed `YYYY-MM`. It
+  has no forecast, so report the target only and say in the email and Slack
+  note that the sheet wasn't used. If there's no figure at all, say so and
+  skip the target maths. Never guess.
 - **Top products / AOV / inventory**: ShopifyQL via `graphql_query`
   (`shopifyqlQuery`) for sales; stock from `graphql_query` on
   `productVariants` (`inventoryQuantity`).
-- **Weekly Health Check (Step 5, weekly run only)**: Shopify Analytics
+- **Weekly Health Check (Step 5)**: Shopify Analytics
   sessions and sales data (see Step 5 for the exact fields), the Order
   Fault Log (Google Sheets spreadsheet `1B09oeIVXPdwKuBtc4UsSeF5_K5z_czdDgh7gUMw7xGk`,
   "Late dispatch" tab), Klaviyo (email-attributed revenue), and Meta Ads
@@ -49,74 +61,52 @@ weekly run this is the Sunday just completed.
 
 ## Step 1 — 📈 Run Rate
 
-Report two numbers side by side:
-- Cumulative net sales for the month to date.
-- Cumulative net sales required to date to be on pace for the month's
-  target, i.e. `target * (days_elapsed / days_in_month)`, where
-  `days_elapsed` is the number of calendar days from the 1st through the
-  most recently completed trading day (inclusive).
+Lead with the previous week, then the month to date. Compare each with
+**both** the forecast and the stretch target:
 
-## Step 2 — 🏆 Are we going to beat our target?
+- **Last week** (state the Mon–Sun dates): net sales against the week's share
+  of each figure. The share is the sum over the 7 days of that day's monthly
+  figure ÷ days in that month, so a week spanning two months uses each
+  month's own figures. If a month has no forecast (before Jan 2027), give the
+  forecast comparison only for the days that have one, and say so.
+- **Month to date**: net sales against on-pace-to-date for each figure,
+  `figure * (days_elapsed / days_in_month)`.
 
-If the current run rate (`cumulative_to_date / days_elapsed * days_in_month`)
-projects to meet or exceed the target, forecast the projected month-end
-total and the surplus over target (amount and %). Skip this section's
-verdict (don't force a beat/miss framing) if the target is unknown.
+Show amount and % ahead or behind for each. Always name the figure ("the
+$96,000 stretch target", "the $52,720 forecast"), never just "target".
 
-## Step 3 — ⚠️ Are we going to fall short of our target?
+The sheet's forecast is built from net sales **plus** shipping charged (ex
+GST), while this report uses net sales only. Add one line giving
+month-to-date shipping charged so the forecast comparison can be read like
+for like.
 
-If the projected month-end total is below target, report the shortfall
-(amount and %), and compute the new required daily net sales rate for the
-remaining days in the month to still hit the target:
-`(target - cumulative_to_date) / days_remaining`.
+## Steps 2 and 3 — 🏆 Beating it? / ⚠️ Falling short?
 
-Only one of Step 2 or Step 3 applies for a given run (whichever the
-forecast supports) — don't include both a "beat" and "fall short" verdict
-in the same email.
+Projected month-end = `cumulative_to_date / days_elapsed * days_in_month`.
+Judge it against the forecast and the stretch target **separately**:
 
-## Stretch targets
+- **🏆 Are we going to beat it?** Each figure the projection meets or exceeds,
+  with the surplus (amount and %).
+- **⚠️ Are we going to fall short?** Each figure it misses, with the shortfall
+  (amount and %) and the daily net sales needed for the rest of the month:
+  `(figure - cumulative_to_date) / days_remaining`. If no days remain, report
+  the final result instead.
 
-If the current month's `YYYY-MM` key appears in the config file's
-`stretch_targets` array, the target was set deliberately above a
-realistic level for a reason unrelated to actual sales performance (e.g.
-to justify securing a full stock shipment) — it isn't meant to be hit,
-and framing it as a shortfall would be misleading. When this applies:
-
-- **Step 1**: still report both figures as normal, but label the target
-  itself as a stretch target (e.g. "the $92,000 stretch target") so the
-  "required to date" figure isn't misread as a realistic pace
-  expectation. If the same `YYYY-MM` key also appears in
-  `seasonalized_targets`, also state that real underlying number in this
-  section — e.g. "the real target, seasonalised from a $100k/month
-  average, is $36,000" — so the email always surfaces the genuine goal
-  alongside the inflated one, not just the stretch figure on its own.
-- **Steps 2–3**: skip the shortfall framing entirely — don't report a
-  shortfall percentage or a "required daily rate to catch up" figure.
-  Still report the projected month-end total for reference, but state
-  plainly that the target is a deliberate stretch goal (not one the
-  business expects to hit) rather than something being "fallen short of."
-  If a `seasonalized_targets` entry exists for the month, you may note
-  how the projection compares to that real number instead (still without
-  a formal shortfall %/catch-up-rate framing).
-- **Step 4** is unaffected.
+Both sections appear when the results differ (for example, beating the
+forecast but short of the stretch target). Leave out an empty section. The
+stretch target is deliberately ambitious, so missing it while meeting the
+forecast is not a bad result; say so plainly. With fewer than 7 days elapsed,
+say the projection is early and likely to move.
 
 ## Step 4 — 🔍 Emerging Patterns
 
-The window depends on which trigger fired:
-- **Weekday runs**: week-to-date (since the most recent Monday, through
-  yesterday) and month-to-date. A single day's numbers are noisy and not
-  very meaningful on their own — report trends over WTD and MTD instead
-  of yesterday in isolation.
-- **Weekly run (Monday)**: "this week" means the Monday–Sunday period
-  immediately preceding the run — i.e. last Monday through this past
-  Sunday, inclusive. Worked example: for the report delivered Monday 13
-  July, "this week" = Monday 6 July through Sunday 12 July (inclusive).
-  Frame the section as a weekly recap ("this week", "the week of [date
-  range]") — not single-day language. State the week's own Mon–Sun date
-  range explicitly; it may differ from the month-to-date range used in
-  the email subject if the week spans a month boundary.
+"This week" means the Monday–Sunday period immediately before the run, i.e.
+last Monday through yesterday. Worked example: for the report delivered Monday
+13 July, that is Monday 6 July through Sunday 12 July (inclusive). Frame the
+section as a weekly recap and state the date range explicitly; it may differ
+from the month-to-date range in the email subject.
 
-For either window, cover:
+Cover:
 - Top selling products (by net sales and/or units) over the window.
 - Flag any product that is normally a top seller (appears in the trailing
   30-day or prior-month top sellers list) but is out of stock — check `inventoryQuantity`
@@ -127,9 +117,7 @@ For either window, cover:
   window against a trailing baseline (e.g. trailing 30 days) and comment
   on whether it's up, down, or flat.
 
-## Step 5 — 📊 Weekly Health Check (weekly run only)
-
-Only on the weekly (Monday) run, after Step 4.
+## Step 5 — 📊 Weekly Health Check
 
 **Window**: the same Monday–Sunday week as Step 4.
 
@@ -214,13 +202,11 @@ Send (or draft, if no send-capable email connector is available).
 
 Formatting conventions:
 - Open with: `⭐ Stackers eComm Sales run rate – [date range]` (date range =
-  the month-to-date range covered, e.g. "1–15 July 2026" — this convention
-  is the same across all trigger variants).
-- `---` dividers between each section (four on weekday runs; five on the
-  weekly run, which adds Step 5).
+  the month-to-date range covered, e.g. "1–15 July 2026").
+- `---` dividers between sections.
 - **Bold headers** for each section, each prefixed with its emoji
   (📈 Run Rate, 🏆 target-beat section, ⚠️ target-shortfall section,
-  🔍 Emerging Patterns, 📊 Weekly Health Check on the weekly run only).
+  🔍 Emerging Patterns, 📊 Weekly Health Check).
 - Use these emojis consistently throughout the body wherever referencing
   that section's topic, not just in headers.
 - Close with something in the spirit of "Let's get after it! 🚀" — vary the
@@ -229,16 +215,13 @@ Formatting conventions:
 
 ## Recipients
 
-- **All runs**: to `shaye@vergecollective.com.au`.
-- **Weekly run only**: also cc `Colin From Accounts <colin@vergecollective.com.au>`
-  and `Jesse <jesse.o@oozestudios.com.au>`.
-  The weekday runs stay Shaye-only.
+- To `shaye@vergecollective.com.au`, cc `Jesse <jesse.o@oozestudios.com.au>`.
+  Colin was taken off on 17 Dec 2026.
 
 ## Delivery mechanism
 
 1. **Primary: Superhuman Mail.** Call `create_or_update_draft` with
-   `type: "new"`, the recipients from above (`to` always includes Shaye;
-   add `cc` for Colin and Jesse on the weekly run only), the subject line
+   `type: "new"`, the recipients from above, the subject line
    from above, and `body` set to the exact HTML-formatted report (use the
    `body` field, not `instructions`, so the AI writer doesn't rewrite the
    tone/formatting — dividers, bold headers, and emoji placement must be
@@ -270,7 +253,7 @@ fabricate numbers to fill the gap. Instead:
 1. Report only what could actually be verified; state plainly what
    couldn't be completed and why.
 2. Send a short failure-notification email **to `shaye@vergecollective.com.au`
-   only** (no cc, regardless of which trigger fired), via the same
+   only** (no cc), via the same
    delivery mechanism above (Superhuman primary, Gmail draft fallback).
    Subject: `⚠️ Stackers eComm Sales run rate – run failed ([date])`.
    Body: what was attempted, what specifically failed (e.g. "Shopify
@@ -285,3 +268,14 @@ fabricate numbers to fill the gap. Instead:
    its own within the same run after a normal retry (e.g. a transient MCP
    disconnect that reconnected a moment later) — only for a genuine
    blocker that actually prevented the report from being delivered.
+
+## Slack note
+
+The last step of every run, success or failure: the task itself posts one
+message to #verge_sales (`C0CR93K5W5P`) with `slack_send_message`. Don't rely
+on the scheduled task's built-in Slack notification. Say whether the email was
+sent, give the week and month-to-date results against forecast and stretch,
+list any action needed, and end with links to the targets sheet, the manager
+chat and the routine. The exact wording and links are in the task's prompt.
+This repo is public, so keep the manager chat link out of it. If Slack fails,
+retry once, then say "Slack not posted: [reason]" in the final output.
