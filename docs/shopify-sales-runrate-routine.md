@@ -71,7 +71,10 @@ Lead with the previous week, then the month to date. Compare each with
 - **Month to date**: net sales against on-pace-to-date for each figure,
   `figure * (days_elapsed / days_in_month)`.
 
-Show amount and % ahead or behind for each. Always name the figure ("the
+Show these, and the projected month-end from Steps 2 and 3, in one table: rows
+for last week, month to date and full month; columns for sales, run rate and
+stretch target, with 🏆 or ⚠️ and the amount and % ahead or behind in each cell.
+Quote the annual run rate under the table. Always name the figure ("the
 $96,000 stretch target", "the $52,720 forecast"), never just "target".
 
 Everything is reported on one basis: net sales, ex GST, after discounts and
@@ -127,7 +130,7 @@ editorialize beyond those flags.
 target (✅ met / ⚠️ missed / – no target)
 
 **Targets and baselines**: read the "Health check targets" tab on every run,
-finding rows by their column A labels. Section 2 lists the 18 measures, in
+finding rows by their column A labels. Section 2 lists the 16 measures, in
 report order, with the target, which direction is better, and the "Normal
 month" and "Peak" baselines. Where Target says "By month, above" (orders per
 day, net sales per day, average order value), use section 1:
@@ -152,30 +155,29 @@ customers.
 2. **Best day this week** — highest day's customer orders, and its date.
 3. **Net sales per day** — net_sales ÷ 7.
 4. **Visits per day** — sessions ÷ 7.
-5. **Visits by source, %** — sessions GROUP BY referrer_source, as direct /
-   search / social / email / other.
-6. **Conversion, overall** — conversion_rate WHERE session_device_type IN
+5. **Conversion, overall** — conversion_rate WHERE session_device_type IN
    ('mobile', 'desktop', 'tablet').
-7. **Conversion, mobile** — session_device_type = 'mobile'.
-8. **Conversion, desktop** — session_device_type = 'desktop'.
-9. **Visits that added to cart** — sessions_with_cart_additions ÷ sessions.
-10. **Visits that reached checkout** — sessions_that_reached_checkout ÷
+6. **Conversion, mobile** — session_device_type = 'mobile'.
+7. **Visits that added to cart** — sessions_with_cart_additions ÷ sessions.
+8. **Visits that reached checkout** — sessions_that_reached_checkout ÷
     sessions.
-11. **Checkouts completed** — sessions_that_completed_checkout ÷
+9. **Checkouts completed** — sessions_that_completed_checkout ÷
     sessions_that_reached_checkout.
-12. **Average order value** — net_sales ÷ customer orders. Never use
+10. **Average order value** — net_sales ÷ customer orders. Never use
     total_sales, which includes GST and shipping.
-13. **Items per order** — quantity_ordered ÷ customer orders.
-14. **Returning customers, % of orders** — GROUP BY
+11. **Items per order** — quantity_ordered ÷ customer orders.
+12. **Returning customers, % of orders** — GROUP BY
     new_or_returning_customer.
-15. **Dispatched within 2 business days** — Order Fault Log, see DISPATCH.
-16. **Refunds, % of gross sales** — −sales_reversals ÷ gross_sales.
-17. **Email share of sales** — Klaviyo: email-attributed revenue (flows +
+13. **Dispatched within 2 business days** — Order Fault Log, see DISPATCH.
+14. **Refunds, % of gross sales** — −sales_reversals ÷ gross_sales.
+15. **Email share of sales** — Klaviyo: email-attributed revenue (flows +
     campaigns) ÷ total placed-order revenue.
-18. **Meta ad spend and return** — account level: amount_spent and
+16. **Meta ad spend and return** — account level: amount_spent and
     purchase_roas.
 
-**DISPATCH (row 15)**: read the "Late dispatch" tab of the Order Fault Log
+Visits by source and desktop conversion are left out at Shaye's request.
+
+**DISPATCH (row 13)**: read the "Late dispatch" tab of the Order Fault Log
 (spreadsheet `1B09oeIVXPdwKuBtc4UsSeF5_K5z_czdDgh7gUMw7xGk`).
 - Count rows whose "Due by (2 business days)" date falls in the week and
   whose Status is "4. Dispatched late" or "1. Open – overdue".
@@ -189,8 +191,6 @@ customers.
   use that date instead of the Shopify fulfillment date.
 
 **Notes under the table** (one line each, only when they apply):
-- Shopify undercounts email visits, because Klaviyo clicks arrive without
-  UTM tags and show as direct.
 - Klaviyo and Meta both credit themselves generously and overlap with each
   other. Don't add the two together.
 - If a source can't be reached (Klaviyo, Meta, or the fault log), show
@@ -217,8 +217,8 @@ Formatting conventions:
 
 ## Recipients
 
-- To `shaye@vergecollective.com.au`, cc `Jesse <jesse.o@oozestudios.com.au>`.
-  Colin was taken off on 17 Dec 2026.
+- To `shaye@vergecollective.com.au`, cc `colin@vergecollective.com.au` and
+  `jesse.o@oozestudios.com.au`. Colin was added back on 31 Dec 2026.
 
 ## Delivery mechanism
 

@@ -12,7 +12,7 @@ reflects on the week just finished:
    forecast" Google Sheet.
 2. Pulls sales, sessions and stock from Shopify, and compares last week and
    the month to date with both figures.
-3. Emails the summary to Shaye, cc Jesse, and posts a note in #verge_sales.
+3. Emails the summary to Shaye, cc Colin and Jesse, and posts a note in #verge_sales.
 
 The Tuesday–Friday edition was switched off on 17 Dec 2026. The full spec is
 [`docs/shopify-sales-runrate-routine.md`](docs/shopify-sales-runrate-routine.md).
