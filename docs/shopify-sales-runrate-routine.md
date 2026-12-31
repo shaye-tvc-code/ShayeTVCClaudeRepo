@@ -75,10 +75,9 @@ Lead with the previous week, then the month to date. Compare each with
 Show amount and % ahead or behind for each. Always name the figure ("the
 $96,000 stretch target", "the $52,720 forecast"), never just "target".
 
-The sheet's forecast is built from net sales **plus** shipping charged (ex
-GST), while this report uses net sales only. Add one line giving
-month-to-date shipping charged so the forecast comparison can be read like
-for like.
+Everything is reported on one basis: net sales, ex GST, after discounts and
+returns, **before shipping charged**. The sheet's targets and run rate use the
+same basis. Never add shipping.
 
 ## Steps 2 and 3 — 🏆 Beating it? / ⚠️ Falling short?
 
