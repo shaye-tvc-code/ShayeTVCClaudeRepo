@@ -51,13 +51,12 @@ one. Month-to-date runs from the 1st of the report month through that Sunday.
 - **Top products / AOV / inventory**: ShopifyQL via `graphql_query`
   (`shopifyqlQuery`) for sales; stock from `graphql_query` on
   `productVariants` (`inventoryQuantity`).
-- **Weekly Health Check (Step 5)**: Shopify Analytics
-  sessions and sales data (see Step 5 for the exact fields), the Order
+- **Weekly Health Check (Step 5)**: Shopify sales and sessions, the Order
   Fault Log (Google Sheets spreadsheet `1B09oeIVXPdwKuBtc4UsSeF5_K5z_czdDgh7gUMw7xGk`,
   "Late dispatch" tab), Klaviyo (email-attributed revenue), and Meta Ads
-  (account `2379700205613473`). Fixed 30-day/12-month benchmarks and
-  targets for that table come from `config/weekly-health-check-benchmarks.json`
-  in this repo — not recalculated from live data.
+  (account `2379700205613473`). Its targets and 2026 baselines are read live
+  from the **"Health check targets"** tab of the targets sheet above
+  (`A1:M40`). That tab is the only source of truth: never keep a copy here.
 
 ## Step 1 — 📈 Run Rate
 
@@ -124,53 +123,57 @@ Cover:
 misses against target. Keep commentary for Step 4 — this section doesn't
 editorialize beyond those flags.
 
-**Table columns**: Measure | This week | Target | Last 30 days | Last 12
-months | vs target (✅ met / ⚠️ missed / – no target)
+**Table columns**: Measure | This week | Target | Normal month | Peak | vs
+target (✅ met / ⚠️ missed / – no target)
 
-**Benchmarks**: the "Last 30 days" and "Last 12 months" columns are fixed
-benchmarks, not recalculated from live data — read them from
-`config/weekly-health-check-benchmarks.json` in this repo (via
-`get_file_contents`) and use them exactly as given. They were taken from the
-Shopify Performance Review (linked in that file) as of the file's `as_of`
-date, covering the file's `window_30_days` and `window_12_months` date
-ranges. Only "This week" and the vs-target verdict are computed live each
-run. To refresh the benchmarks (a new performance review), tell Claude the
-new numbers and it will update that config file — same pattern as the
-monthly sales target.
+**Targets and baselines**: read the "Health check targets" tab on every run,
+finding rows by their column A labels. Section 2 lists the 18 measures, in
+report order, with the target, which direction is better, and the "Normal
+month" and "Peak" baselines. Where Target says "By month, above" (orders per
+day, net sales per day, average order value), use section 1:
+- Take the column for each day's month and average over the 7 days, so a week
+  spanning two months uses both. For average order value, use the month
+  containing the Sunday.
+- Judge orders and net sales per day against the **run rate** rows. Show the
+  stretch figure in brackets after the target.
 
-**Rows** (measure — how to compute "This week" live — see the config file
-for target/30-day/12-month values):
+If the tab can't be read, show this week's figures with "n/a" targets and say
+so. Never reuse old targets.
 
-1. **Orders per day** — Shopify sales: orders ÷ 7.
-2. **Best day this week** — Shopify sales: orders, TIMESERIES day (report
-   the single highest day and its date).
-3. **Sales per day** — Shopify sales: total_sales ÷ 7.
-4. **Visits per day** — Shopify sessions: sessions ÷ 7.
-5. **Visits by source, % of sessions** — Shopify sessions GROUP BY
-   referrer_source, shown as direct / search / social / email / other (same
-   order as the config file's values, so the columns line up).
-6. **Conversion, overall** — Shopify sessions: conversion_rate.
-7. **Conversion, mobile** — same, session_device_type = mobile.
-8. **Conversion, desktop** — same, session_device_type = desktop.
+**Order counts**: customer orders only. Add this to every sales query in this
+step: `WHERE sales_channel NOT IN ('Draft Orders', 'Viktor read-write',
+'Shopify Mobile for Android', 'SparkLayer Wholesale')`. It leaves out free
+replacements, which would otherwise lower order value and count as returning
+customers.
+
+**Rows** (how to work out "This week"):
+
+1. **Orders per day** — customer orders ÷ 7.
+2. **Best day this week** — highest day's customer orders, and its date.
+3. **Net sales per day** — net_sales ÷ 7.
+4. **Visits per day** — sessions ÷ 7.
+5. **Visits by source, %** — sessions GROUP BY referrer_source, as direct /
+   search / social / email / other.
+6. **Conversion, overall** — conversion_rate WHERE session_device_type IN
+   ('mobile', 'desktop', 'tablet').
+7. **Conversion, mobile** — session_device_type = 'mobile'.
+8. **Conversion, desktop** — session_device_type = 'desktop'.
 9. **Visits that added to cart** — sessions_with_cart_additions ÷ sessions.
 10. **Visits that reached checkout** — sessions_that_reached_checkout ÷
     sessions.
 11. **Checkouts completed** — sessions_that_completed_checkout ÷
     sessions_that_reached_checkout.
-12. **Average order value** — Shopify sales: total_sales ÷ orders (total
-    sales, not net, so it matches the benchmark — this differs from Steps
-    1-4's AOV, which use net sales).
-13. **Items per order** — Shopify sales: quantity_ordered ÷ orders.
-14. **Returning customers, % of orders** — Shopify sales GROUP BY
+12. **Average order value** — net_sales ÷ customer orders. Never use
+    total_sales, which includes GST and shipping.
+13. **Items per order** — quantity_ordered ÷ customer orders.
+14. **Returning customers, % of orders** — GROUP BY
     new_or_returning_customer.
-15. **Dispatched within 2 business days** — Order Fault Log — see DISPATCH
-    below.
-16. **Refunds, % of gross sales** — Shopify sales: −sales_reversals ÷
-    gross_sales.
+15. **Dispatched within 2 business days** — Order Fault Log, see DISPATCH.
+16. **Refunds, % of gross sales** — −sales_reversals ÷ gross_sales.
 17. **Email share of sales** — Klaviyo: email-attributed revenue (flows +
     campaigns) ÷ total placed-order revenue.
-18. **Meta ad spend and return** — Meta ad account 2379700205613473,
-    account level: amount_spent and purchase_roas.
+18. **Meta ad spend and return** — account level: amount_spent and
+    purchase_roas.
 
 **DISPATCH (row 15)**: read the "Late dispatch" tab of the Order Fault Log
 (spreadsheet `1B09oeIVXPdwKuBtc4UsSeF5_K5z_czdDgh7gUMw7xGk`).
