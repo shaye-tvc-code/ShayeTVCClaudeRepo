@@ -14,7 +14,10 @@ HOL = {dt.date(2026, 11, 3)}           # Melbourne Cup, as in both sheets
 MAP = {"BTK": "BTK", "Precision": "Precision", "New3PL": "Precision"}
 D = dt.date
 CFG = json.loads((Path(s.__file__).parent / "config.json").read_text())
-FL, BT = s.layouts(CFG)
+LIVE_FL, BT = s.layouts(CFG)
+# The sample sheets below use the original layout (header row 1, data from row 2).
+FL = s.layouts(dict(CFG, fault_log=dict(CFG["fault_log"], first_data_row=2, holiday_ref="$N$2:$N",
+                                       date_pattern="ddd d mmm yyyy")))[0]
 
 
 def line(name, created, fulfilled="-", loc="BTK", assigned="BTK", cancelled="-", tags="-", pe="Customer", ship="Y"):
@@ -105,11 +108,13 @@ def test_exclusions():
 
 def fl_values(rows):
     head = [["Order number", "Order date", "Order time", "Due by", "Dispatched", "F", "G", "3PL",
-             "Received", "J", "Status", "Notes", "", "VIC public holidays"]]
+             "Received", "J", "Status", "Notes", "Customer context (Viktor)", "VIC public holidays"]]
     rows = [list(r) for r in rows]
     rows[0] = rows[0] + [""] * (13 - len(rows[0])) + ["Tue 3 Nov 2026"]
     return head + rows
 
+
+FL_HEAD = fl_values([["1"]])[:1]
 
 A2 = ("Online orders placed 11 October to 7 November 2026, status as at 8 November 2026. "
       "BTK's scope assumptions set a 12:00pm cut-off.")
@@ -271,9 +276,9 @@ def test_part_dispatched_order_counts_as_not_dispatched():
     o = s.evaluate(raw, HOL, D(2026, 11, 8), TZ, MAP, 2)
     assert o.dispatched is None and o.late and o.outstanding == 1
     assert o.location == "New3PL" and o.tpl == "Precision"
-    p = s.plan_sheet(s.build_state(FL, [["h"]], 100), {5001: o}, D(2026, 11, 8))
+    p = s.plan_sheet(s.build_state(FL, FL_HEAD, 100), {5001: o}, D(2026, 11, 8))
     assert [a.number for a in p.appends] == [5001]
-    assert "part dispatched, 1 unit(s) still to ship" in "\n".join(s.describe(p, s.build_state(FL, [["h"]], 100),
+    assert "part dispatched, 1 unit(s) still to ship" in "\n".join(s.describe(p, s.build_state(FL, FL_HEAD, 100),
                                                                               {"BTK": dt.time(12), "Precision": dt.time(6)}))
 
 
@@ -290,7 +295,7 @@ def test_open_row_filled_with_last_parcel_date_when_complete():
                              "2026-10-30T01:26:44Z@SUCCESS@BTK;2026-11-10T01:00:00Z@SUCCESS@New3PL | BTK | -")
     o = s.evaluate(raw, HOL, D(2026, 11, 12), TZ, MAP, 2)
     assert o.dispatched == D(2026, 10, 30) and o.completed == D(2026, 11, 10)
-    values = [["h"]] + [[""]] * 0 + [["5001", "", "", "", "", "", "", "Precision", "", "", s.FL_OPEN]]
+    values = FL_HEAD + [["5001", "", "", "", "", "", "", "Precision", "", "", s.FL_OPEN]]
     st = s.build_state(FL, values, 100)
     p = s.plan_sheet(st, {5001: o}, D(2026, 11, 12))
     filled = [c for c in p.changes if c.col == FL.dispatched_col]
@@ -393,7 +398,9 @@ L5190 = pline("#5190", "2026-11-13T10:52:03Z", "2026-11-19T05:48:27Z@SUCCESS@New
 def test_personalised_config():
     c = CFG["personalisation"]
     assert c["tag"] == "Personalisation" and c["promise_business_days"] == 13
-    assert c["writes_enabled"] is False                       # dry run until approved
+    assert c["writes_enabled"] is True                        # approved 2 Jan 2027 after the layout dry run
+    assert "2027-10-01" not in CFG["vic_public_holidays"]     # AFL Grand Final Friday 2027: not confirmed
+    assert any(u["year"] == 2027 for u in CFG["unconfirmed_holidays"])
     assert {"2026-12-25", "2026-12-28", "2027-01-01", "2027-01-26"} <= set(CFG["vic_public_holidays"])
     assert "AusCraft" in CFG["btk_register"]["never_mention"]
 
@@ -553,23 +560,28 @@ def test_removal_requests_keep_holiday_column_and_roll_back_exactly():
     ins = [r["insertRange"]["range"]["startRowIndex"] for r in back if "insertRange" in r]
     assert ins == [2, 3]                                                     # top-down on undo
     assert back[1]["updateCells"]["rows"][0]["values"][0] == {"userEnteredValue": {"stringValue": "r3c0"}}
+    clear = [r["repeatCell"] for r in fwd if "repeatCell" in r]
+    assert len(clear) == 1 and clear[0]["cell"] == {} and clear[0]["fields"] == "userEnteredValue"
+    assert clear[0]["range"]["startRowIndex"] == 1 and clear[0]["range"]["endRowIndex"] == 498   # N2:N498 emptied
+    assert clear[0]["range"]["startColumnIndex"] == 13 and clear[0]["range"]["endColumnIndex"] == 14
     hol = [r["updateCells"] for r in fwd if "updateCells" in r and r["updateCells"]["range"]["startColumnIndex"] == 13]
-    assert hol[0]["range"]["startRowIndex"] == 1 and hol[0]["range"]["endRowIndex"] == 498   # N2:N498 emptied
-    assert hol[0]["rows"][0]["values"] == [{}] and len(hol[0]["rows"]) == 497
-    assert hol[2]["rows"][0]["values"][0]["userEnteredValue"] == {"numberValue": 46381}     # 25 Dec in N3
+    assert hol[1]["rows"][0]["values"][0]["userEnteredValue"] == {"numberValue": 46381}     # 25 Dec in N3
+    undo_clear = [r for r in back if "repeatCell" in r]
+    assert len(undo_clear) == 1                                                              # empty again, then
     undo = [r["updateCells"] for r in back if "updateCells" in r and r["updateCells"]["range"]["startColumnIndex"] == 13]
-    assert undo[0]["rows"][0]["values"] == [{}]                                              # empty again, then
-    assert undo[1]["range"]["startRowIndex"] == 1                                            # 3 Nov back in N2
+    assert back.index(undo_clear[0]) < back.index({"updateCells": undo[0]})
+    assert undo[0]["range"]["startRowIndex"] == 1                                            # 3 Nov back in N2
 
 
 def test_holiday_column_is_rewritten_when_holidays_are_missing():
     st = s.build_state(FL, fl_values([fl_row(5008, disp="x"), fl_row(5009, disp="x")]), 498)
     p = s.plan_sheet(st, {}, D(2026, 12, 20), PERS, XMAS)
-    assert p.holiday_adds[:5] == [(2, D(2026, 11, 3)), (3, D(2026, 12, 23)), (4, D(2026, 12, 24)),
-                                  (5, D(2026, 12, 25)), (6, D(2026, 12, 28))]
+    # Official holidays only: the close-down (23-24 Dec ...) is not written to the calendar.
+    assert p.holiday_adds[:4] == [(2, D(2026, 11, 3)), (3, D(2026, 12, 25)), (4, D(2026, 12, 28)),
+                                  (5, D(2027, 1, 1))]
     bt = s.build_state(BT, btk_values([btk_row(5008, disp="x")]), 500)
     assert s.plan_sheet(bt, {}, D(2026, 12, 20), PERS, XMAS).holiday_adds[0] == (9, D(2026, 11, 3))
-    complete = dict(PERS, _holidays=set(XMAS))
+    complete = dict(PERS, _holidays=set(XMAS), _sheet_holidays=set(XMAS))
     st2 = s.build_state(FL, fl_values([fl_row(5008, disp="x")]), 498)
     st2.holidays = set(XMAS)
     assert s.plan_sheet(st2, {}, D(2026, 12, 20), complete, XMAS).holiday_adds == []   # nothing missing: no rewrite
@@ -827,3 +839,24 @@ def test_before_the_end_nothing_is_flagged():
     o = orders(line("#6684", "2026-12-22T06:09:55Z") + " | 1@BTK", today=D(2027, 1, 2))
     assert s.btk_flag(o[6684], D(2027, 1, 2), D(2027, 1, 1)) == ""
     assert s.btk_flag(o[6684], None, D(2027, 1, 2)) == ""
+
+
+def test_live_fault_log_layout_title_row_and_filtered_holidays():
+    # 2 Jan 2027: a "Last updated" row was added above the headers; formulas read holidays
+    # through FILTER(..., ISNUMBER(...)) so a blank-text cell can't break WORKDAY.
+    assert LIVE_FL.first_data_row == 3 and LIVE_FL.date_pattern == "dd mmm yyyy"   # as the live sheet shows
+    assert LIVE_FL.hol_range == "FILTER($N$3:$N,ISNUMBER($N$3:$N))"
+    o = orders(line("#7000", "2027-01-05T01:00:00Z"), today=D(2027, 1, 5))[7000]
+    cells = s.new_row_cells(LIVE_FL, 300, o)
+    assert cells[3] == {"formulaValue": "=WORKDAY(B300,2,FILTER($N$3:$N,ISNUMBER($N$3:$N)))"}
+
+
+def test_stale_lists_untagged_chain_members_without_scans():
+    # #6488: free gift tagged REPLACEMENT for personalised #6148, read by step 2 (no scans).
+    gift = s.parse_order_line('#6488 | 2026-12-14T12:24:11Z | - | REPLACEMENT | Customer | Y | '
+                              '2026-12-15T05:56:11Z@SUCCESS@New3PL | New3PL | - | "FREE GIFT for #6148"')
+    orig = s.parse_order_line(pline("#6148", "2026-12-08T01:00:00Z", "2026-12-15T05:00:00Z@SUCCESS@New3PL@2026-12-16T01:00:00Z@P"))
+    assert s.chain_members_without_scans({6488: gift, 6148: orig}, PERS) == {6488}
+    scanned = s.parse_order_line('#6488 | 2026-12-14T12:24:11Z | - | REPLACEMENT | Customer | Y | '
+                                 '2026-12-15T05:56:11Z@SUCCESS@New3PL@2026-12-16T23:21:09Z@- | New3PL | - | "FREE GIFT for #6148"')
+    assert s.chain_members_without_scans({6488: scanned, 6148: orig}, PERS) == set()

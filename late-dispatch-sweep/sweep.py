@@ -464,6 +464,22 @@ def chain_references(raw_orders: dict[int, dict]) -> set[int]:
     return refs - set(raw_orders)
 
 
+def chain_members_without_scans(raw_orders: dict[int, dict], personal: dict | None) -> set[int]:
+    """Orders in a personalised replacement chain that were read without carrier
+    scans (step 2 query): they need the step 2b query, because the chain is only
+    dispatched when every member's parcels have been scanned."""
+    roots = chains(raw_orders)
+    groups: dict[int, set[int]] = {}
+    for n in raw_orders:
+        groups.setdefault(roots.get(n, n), set()).add(n)
+    out = set()
+    for members in groups.values():
+        if len(members) > 1 and any(is_personalised(raw_orders[m], personal) for m in members):
+            out |= {m for m in members if raw_orders[m]["fulfillments"]
+                    and not all(f["scan_known"] for f in raw_orders[m]["fulfillments"])}
+    return out
+
+
 def evaluate_all(raw_orders: dict[int, dict], holidays: set[dt.date], today: dt.date, tz: ZoneInfo,
                  cfg: dict) -> dict[int, Order]:
     """Evaluate every order; personalised replacement chains are judged together:
@@ -540,6 +556,11 @@ class Layout:
     late_col: int = 6            # business days late (Fault Log G / BTK H)
     keep_cols: tuple = ()        # columns people write in: a row with text there is never removed
     hol_range: str = "$N$2:$N"
+    hol_template: str = ""       # holiday reference with {row} for the first data row
+    header_first_cell: str = ""  # text in column A of the headings row ("" = fixed first_data_row)
+    header_checks: tuple = ()    # (column, start of heading text) pairs that must match
+    metadata: dict | None = None # last-updated/by row above the headings (Fault Log only)
+    bad_holiday_cells: tuple = () # holiday cells holding text (e.g. ""), not dates: force a rewrite
 
 
 class Formula(str):
@@ -555,8 +576,12 @@ def layouts(cfg: dict) -> tuple[Layout, Layout]:
     fl = Layout("fault_log", "Order Fault Log", f["spreadsheet_id"], f["tab"], f["sheet_id"],
                 f["first_data_row"], last_col=11, dispatched_col=4, status_col=10, notes_col=11,
                 holiday_col=13, open_status=fs.get("open", FL_OPEN), late_status=fs.get("late", FL_LATE),
-                date_pattern="ddd d mmm yyyy", tpl_col=7, due_col=3, late_col=6,
-                keep_cols=(11, 12), hol_range="$N$2:$N")
+                date_pattern=f.get("date_pattern", "ddd d mmm yyyy"), tpl_col=7, due_col=3, late_col=6,
+                keep_cols=(11, 12), hol_range=f.get("holiday_ref", "$N$2:$N").replace("{row}", str(f["first_data_row"])),
+                hol_template=f.get("holiday_ref", "") if "{row}" in f.get("holiday_ref", "") else "",
+                header_first_cell=f.get("header_first_cell", ""),
+                header_checks=tuple((int(k), v) for k, v in (f.get("header_checks") or {}).items()),
+                metadata=f.get("metadata"))
     # BTK column J is "BTK comment": never written, so there is no notes column.
     bt = Layout("btk", "BTK Service Register", b["spreadsheet_id"], b["tab"], b["sheet_id"],
                 b["first_data_row"], last_col=9, dispatched_col=5, status_col=8, notes_col=None,
@@ -619,7 +644,7 @@ def new_row_cells(L: Layout, n: int, o: Order, promise_days: int = 13,
     time = {"numberValue": time_to_fraction(o.placed.time())}
     disp = {"numberValue": date_to_serial(o.dispatched)} if o.dispatched else None
     if L.key == "fault_log":
-        h = "$N$2:$N"
+        h = L.hol_range
         if o.personalised:
             dv = personal_due_value(L, n, o, promise_days)
             due_cell = {"formulaValue": str(dv)} if isinstance(dv, Formula) else {"numberValue": date_to_serial(dv)}
@@ -680,8 +705,55 @@ class SheetState:
     a2: str | None
 
 
+def live_layout(L: Layout, values: list[list]) -> Layout:
+    """Find the headings row from the sheet itself (the Fault Log has a
+    last-updated/by row above its headings) and check the headings of the columns
+    the sweep reads and writes. Returns the layout with first_data_row (and the
+    holiday reference that depends on it) set from the live sheet."""
+    if not L.header_first_cell:
+        return L
+    want = L.header_first_cell.strip().lower()
+    found = None
+    for i, r in enumerate(values[:15]):
+        if r and str(r[0]).strip().lower() == want:
+            found = i + 1
+            break
+    if found is None:
+        raise SweepError(f"{L.label}: no headings row with '{L.header_first_cell}' in column A "
+                         "in the first 15 rows; the tab layout changed, stop")
+    head = list(values[found - 1]) + [""] * 30
+    for col, start in L.header_checks:
+        if not str(head[col]).strip().lower().startswith(start.lower()):
+            raise SweepError(f"{L.label}: heading {col_letter(col)}{found} is '{head[col]}', expected "
+                             f"'{start}...'; columns may have moved, stop")
+    hol = L.hol_template.replace("{row}", str(found + 1)) if L.hol_template else L.hol_range
+    return replace(L, first_data_row=found + 1, hol_range=hol)
+
+
+def holiday_cell_problems(L: Layout, grid) -> tuple:
+    """Rows whose holiday cell holds text (an empty-text "" or a typed string)
+    instead of a real date or a truly blank cell. grid: get_spreadsheet grid data
+    (userEnteredValue) for the holiday column."""
+    bad = []
+    for start, rows in grid_rows(grid):
+        for i, r in enumerate(rows):
+            vals = r.get("values") or [{}]
+            uv = (vals[0] or {}).get("userEnteredValue")
+            if uv and "stringValue" in uv and start + i + 1 >= L.first_data_row:
+                bad.append(start + i + 1)
+    return tuple(bad)
+
+
+def grid_rows(grid):
+    data = grid.get("content", grid) if isinstance(grid, dict) else grid
+    for sh in data.get("sheets", []):
+        for d in sh.get("data", []):
+            yield d.get("startRow", 0), d.get("rowData", [])
+
+
 def build_state(L: Layout, values: list[list], row_count: int) -> SheetState:
     """values: get_values result for the whole tab starting at A1."""
+    L = live_layout(L, values)
     rows, by_order, holidays = {}, {}, set()
     last = L.first_data_row - 1
     width = max(L.holiday_col + 1, L.last_col + 1)
@@ -878,8 +950,12 @@ def plan_sheet(st: SheetState, orders: dict[int, Order], today: dt.date, persona
             continue
         p.appends.append(o)
     if personal and personal.get("_holidays"):
-        want = sorted(set(personal["_holidays"]) | st.holidays)
-        if set(want) != st.holidays:
+        # The sheet calendar keeps every date already there and adds any official
+        # Victorian holiday missing from it. The close-down days are not written:
+        # the column is the public-holiday calendar.
+        official = set(personal.get("_sheet_holidays", personal["_holidays"]))
+        want = sorted(official | st.holidays)
+        if set(want) != st.holidays or L.bad_holiday_cells:
             # Rewrite the column from the first data row: every cell is emptied
             # first (which also clears empty-text cells that break WORKDAY), then
             # the holidays are listed in date order.
@@ -952,6 +1028,11 @@ def build_requests(st: SheetState, plan: Plan, snapshot: dict[int, list[dict]] |
                    "startColumnIndex": 0, "endColumnIndex": width}
             for pt in ("PASTE_FORMAT", "PASTE_DATA_VALIDATION"):
                 fwd.append({"copyPaste": {"source": src, "destination": dest, "pasteType": pt}})
+            # The pasted format carries the row above's Shopify order link in column A;
+            # take it off the new rows so no row links to the wrong order.
+            fwd.append({"repeatCell": {"range": dict(dest, endColumnIndex=1),
+                                       "cell": {"userEnteredFormat": {"textFormat": {}}},
+                                       "fields": "userEnteredFormat.textFormat.link"}})
         rows = [{"values": [({"userEnteredValue": v} if v else {}) for v in new_row_cells(L, start + i, o, *_PROMISE)]}
                 for i, o in enumerate(plan.appends)]
         fwd.append({"updateCells": {"range": dest, "rows": rows, "fields": "userEnteredValue"}})
@@ -982,8 +1063,9 @@ def build_requests(st: SheetState, plan: Plan, snapshot: dict[int, list[dict]] |
     if plan.holiday_adds:
         col = {"startColumnIndex": L.holiday_col, "endColumnIndex": L.holiday_col + 1}
         whole = {"sheetId": sid, "startRowIndex": L.first_data_row - 1, "endRowIndex": st.row_count, **col}
-        blank = {"updateCells": {"range": whole, "fields": "userEnteredValue",
-                                 "rows": [{"values": [{}]}] * (st.row_count - L.first_data_row + 1)}}
+        # One request that empties every cell of the column (same effect as sending
+        # an empty cell for each row, and short enough to copy exactly).
+        blank = {"repeatCell": {"range": whole, "cell": {}, "fields": "userEnteredValue"}}
         def put(row, d):
             return {"updateCells": {"range": {"sheetId": sid, "startRowIndex": row - 1, "endRowIndex": row, **col},
                                     "rows": [{"values": [{"userEnteredValue": {"numberValue": date_to_serial(d)},
@@ -1168,6 +1250,7 @@ def personal_cfg(cfg: dict) -> dict:
     public = {dt.date.fromisoformat(d) for d in cfg.get("vic_public_holidays", [])}
     # Public holidays plus the yearly warehouse/AusCraft close-down (weekdays only matter).
     personal["_holidays"] = public | {d for d in shutdown_days(cfg, public) if d.weekday() < 5}
+    personal["_sheet_holidays"] = set(public)
     return personal
 
 
@@ -1228,8 +1311,45 @@ def cmd_should_run(cfg, args) -> int:
 def _states(cfg) -> tuple[SheetState, SheetState]:
     meta = json.loads((WORK / "meta.json").read_text()) if (WORK / "meta.json").exists() else {}
     fl, bt = layouts(cfg)
-    return (build_state(fl, read_values("fault_log.json"), meta.get("fault_log", {}).get("row_count", 10**6)),
-            build_state(bt, read_values("btk.json"), meta.get("btk", {}).get("row_count", 10**6)))
+    out = (build_state(fl, read_values("fault_log.json"), meta.get("fault_log", {}).get("row_count", 10**6)),
+           build_state(bt, read_values("btk.json"), meta.get("btk", {}).get("row_count", 10**6)))
+    for st in out:
+        f = WORK / f"{st.layout.key}_holiday_cells.json"
+        if f.exists():
+            st.layout = replace(st.layout, bad_holiday_cells=holiday_cell_problems(st.layout, json.loads(f.read_text())))
+    return out
+
+
+def protected_column_changes(L: Layout, before: list[list], after: list[list]) -> list[str]:
+    """What the write must never change: the rows above the headings (metadata and
+    headings) and, for every order still in the tab, its column M (customer
+    context, Fault Log) text. Order rows that are gone must have had none."""
+    probs = []
+    Lb, La = live_layout(L, before), live_layout(L, after)
+    if Lb.first_data_row != La.first_data_row:
+        probs.append(f"{L.label}: headings row moved from {Lb.first_data_row - 1} to {La.first_data_row - 1}")
+    # Only a tab with a detected headings row (the Fault Log's metadata + headings);
+    # the BTK register's title rows carry the status date and counts, which change.
+    for i in range(Lb.first_data_row - 1 if L.header_first_cell else 0):
+        b = [str(v) for v in (before[i] if i < len(before) else [])]
+        a = [str(v) for v in (after[i] if i < len(after) else [])]
+        if b + [""] * (len(a) - len(b)) != a + [""] * (len(b) - len(a)):
+            probs.append(f"{L.label}: row {i + 1} (metadata/headings) changed")
+    for col in [c for c in L.keep_cols if c != L.notes_col]:
+        def by_order(vals, first):
+            out = {}
+            for r in vals[first - 1:]:
+                num = order_number(r[0]) if r else None
+                if num is not None:
+                    out[num] = str(r[col]) if len(r) > col else ""
+            return out
+        b, a = by_order(before, Lb.first_data_row), by_order(after, La.first_data_row)
+        for num, text in b.items():
+            if num in a and a[num] != text:
+                probs.append(f"{L.label}: {col_letter(col)} changed for order {num}")
+            elif num not in a and text.strip():
+                probs.append(f"{L.label}: order {num} with {col_letter(col)} text was removed")
+    return probs
 
 
 def cmd_stale(cfg, args) -> int:
@@ -1240,6 +1360,7 @@ def cmd_stale(cfg, args) -> int:
             if _blank(st.rows[row][st.layout.dispatched_col]) and num not in orders:
                 missing.add(num)
     missing |= chain_references(orders)   # originals/replacements named in order notes
+    missing |= chain_members_without_scans(orders, personal_cfg(cfg))   # re-read with step 2b
     if missing:
         print(" OR ".join(f"name:#{n}" for n in sorted(missing)))
     else:
@@ -1313,6 +1434,14 @@ def cmd_plan(cfg, args) -> int:
     if not any(h >= today for h in states[0].holidays | states[1].holidays):
         lines.append("WARNING: no public holidays on or after today are listed in the sheets.")
     lines += [f"WARNING: {w}" for w in warnings]
+    for u in cfg.get("unconfirmed_holidays", []):
+        lines.append(f"FLAG: {u['name']} ({u['year']}) is not yet confirmed on the official Victorian list; "
+                     "it is NOT counted as a holiday and not written to the sheets. Add the date to "
+                     "vic_public_holidays once it is announced.")
+    for st in states:
+        if st.layout.bad_holiday_cells:
+            lines.append(f"NOTE: {st.layout.label} holiday cells hold text instead of dates in rows "
+                         f"{list(st.layout.bad_holiday_cells)[:10]}; the holiday column is rewritten so they are truly blank.")
     lines += [
         f"Orders checked: {len(in_window)} placed in the last {cfg['lookback_days']} days"
         + (f" (+{len(ev) - len(in_window)} older orders looked up for open rows)" if len(ev) > len(in_window) else ""),
@@ -1382,12 +1511,58 @@ def cmd_verify(cfg, args) -> int:
     problems = []
     never = cfg["btk_register"].get("never_mention", [])
     for L, f in ((fl, "fault_log_after.json"), (bt, "btk_after.json")):
-        problems += sheet_problems(L, read_values(f), never)
+        after = read_values(f)
+        problems += sheet_problems(live_layout(L, after), after, never)
+        before_f = f.replace("_after", "")
+        if (WORK / before_f).exists():
+            problems += protected_column_changes(L, read_values(before_f), after)
+        hf = WORK / f"{L.key}_holiday_cells_after.json"
+        if hf.exists():
+            bad = holiday_cell_problems(live_layout(L, after), json.loads(hf.read_text()))
+            if bad:
+                problems.append(f"{L.label}: holiday cells hold text, not dates, in rows {list(bad)[:10]}")
     text = ("Verification: FAILED\n  " + "\n  ".join(problems)) if problems else \
         "Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows."
     (WORK / "verify.txt").write_text(text + "\n")
     print(text)
     return 1 if problems else 0
+
+
+def stamp_text(now: dt.datetime) -> str:
+    """The Fault Log's B1 format, e.g. '02 Jan 2027 10:41:07 AEDT +1100'."""
+    return now.strftime("%d %b %Y %H:%M:%S %Z %z")
+
+
+def cmd_stamp(cfg, args) -> int:
+    """After confirmed writes only: B1 = the actual update time with timezone,
+    D1 = who updated (Claude). Only for the Fault Log, and only when A1/C1 still
+    read 'Last updated' / 'Updated by'. Writes work/fault_log_stamp_requests.json."""
+    fl, _ = layouts(cfg)
+    meta = fl.metadata or {}
+    out = WORK / "fault_log_stamp_requests.json"
+    out.unlink(missing_ok=True)
+    if not meta:
+        print("No metadata row configured; nothing to stamp.")
+        return 0
+    if not (WORK / "verify.txt").exists() or "FAILED" in (WORK / "verify.txt").read_text():
+        raise SweepError("stamp: verification has not passed; nothing stamped")
+    vals = read_values("fault_log_after.json") if (WORK / "fault_log_after.json").exists() else read_values("fault_log.json")
+    row = [str(v) for v in (vals[0] if vals else [])] + [""] * 4
+    labels = meta.get("labels", {"A1": "Last updated", "C1": "Updated by"})
+    if row[0].strip() != labels["A1"] or row[2].strip() != labels["C1"]:
+        print(f"Row 1 reads '{row[0]}' / '{row[2]}', not '{labels['A1']}' / '{labels['C1']}'; not stamped.")
+        return 0
+    now = dt.datetime.now(ZoneInfo(cfg["timezone"]))
+    if args.at:
+        now = dt.datetime.fromisoformat(args.at).astimezone(ZoneInfo(cfg["timezone"]))
+    sid = fl.sheet_id
+    cell = lambda col, text: {"updateCells": {  # noqa: E731
+        "range": {"sheetId": sid, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": col, "endColumnIndex": col + 1},
+        "rows": [{"values": [{"userEnteredValue": {"stringValue": text}}]}], "fields": "userEnteredValue"}}
+    reqs = [cell(1, stamp_text(now)), cell(3, meta.get("updated_by", "Claude"))]
+    out.write_text(json.dumps({"spreadsheetId": fl.spreadsheet_id, "requests": reqs}, indent=1))
+    print(f"Stamp: B1 '{stamp_text(now)}', D1 '{meta.get('updated_by', 'Claude')}' -> {out.name}")
+    return 0
 
 
 def cmd_finish(cfg, args) -> int:
@@ -1449,18 +1624,19 @@ def push_log(branch: str, name: str, entry: str) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["should-run", "stale", "plan", "verify", "finish", "explain"])
+    ap.add_argument("command", choices=["should-run", "stale", "plan", "verify", "stamp", "finish", "explain"])
     ap.add_argument("orders", nargs="*", help="explain: order numbers")
     ap.add_argument("--today", help="override today's Melbourne date (YYYY-MM-DD)")
     ap.add_argument("--status", default="ok", help="finish: ok, dry-run or failed")
     ap.add_argument("--note", default="", help="finish: error text to record")
     ap.add_argument("--push", action="store_true", help="finish: push the log to the logs branch")
     ap.add_argument("--dry-run", action="store_true", help="plan: show everything, write no request files")
+    ap.add_argument("--at", help="stamp: the write time (ISO), default now")
     args = ap.parse_args(argv)
     cfg = load_cfg()
     try:
         return {"should-run": cmd_should_run, "stale": cmd_stale, "plan": cmd_plan,
-                "verify": cmd_verify, "finish": cmd_finish, "explain": cmd_explain}[args.command](cfg, args)
+                "verify": cmd_verify, "stamp": cmd_stamp, "finish": cmd_finish, "explain": cmd_explain}[args.command](cfg, args)
     except SweepError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
