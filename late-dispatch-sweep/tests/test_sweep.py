@@ -405,8 +405,8 @@ def test_due_is_13_business_days_from_order_date():
 
 def test_christmas_holidays_push_the_deadline():
     placed = "2026-12-10T22:00:00Z"                           # Fri 11 Dec, 9am Melbourne
-    with_hols = pev(pline("#6300", placed), hol=HOL)          # config adds Christmas / New Year
-    assert with_hols.due == D(2027, 1, 4)                     # skips 25 Dec, 28 Dec, 1 Jan
+    with_hols = pev(pline("#6300", placed), hol=HOL)          # config adds Christmas and the close-down
+    assert with_hols.due == D(2027, 1, 11)                    # 14-22 Dec = 7 days; closed 23 Dec-3 Jan; 4-11 Jan
     assert s.workday(D(2026, 12, 11), 13, HOL) == D(2026, 12, 30)   # what the sheet alone would say
 
 
@@ -565,7 +565,8 @@ def test_removal_requests_keep_holiday_column_and_roll_back_exactly():
 def test_holiday_column_is_rewritten_when_holidays_are_missing():
     st = s.build_state(FL, fl_values([fl_row(5008, disp="x"), fl_row(5009, disp="x")]), 498)
     p = s.plan_sheet(st, {}, D(2026, 12, 20), PERS, XMAS)
-    assert p.holiday_adds[:4] == [(2, D(2026, 11, 3)), (3, D(2026, 12, 25)), (4, D(2026, 12, 28)), (5, D(2027, 1, 1))]
+    assert p.holiday_adds[:5] == [(2, D(2026, 11, 3)), (3, D(2026, 12, 23)), (4, D(2026, 12, 24)),
+                                  (5, D(2026, 12, 25)), (6, D(2026, 12, 28))]
     bt = s.build_state(BT, btk_values([btk_row(5008, disp="x")]), 500)
     assert s.plan_sheet(bt, {}, D(2026, 12, 20), PERS, XMAS).holiday_adds[0] == (9, D(2026, 11, 3))
     complete = dict(PERS, _holidays=set(XMAS))
@@ -682,7 +683,8 @@ def test_live_path_uses_config_holidays():
     # evaluate_all with the plain config (as cmd_plan calls it) must exclude 25 and 28 Dec.
     raw = {6195: s.parse_order_line(pline("#6195", "2026-12-09T02:16:34Z", outs="1@New3PL"))}
     o = s.evaluate_all(raw, HOL, D(2027, 1, 2), TZ, CFG)[6195]
-    assert o.due == D(2026, 12, 30) and o.late                  # not 28 Dec
+    assert o.due == D(2027, 1, 7) and not o.late                # 10-22 Dec = 9 days; closed to 3 Jan; 4-7 Jan
+    assert s.evaluate_all(raw, HOL, D(2027, 1, 8), TZ, CFG)[6195].late
 
 
 def test_personalised_order_with_nothing_to_ship_is_excluded():
@@ -712,11 +714,11 @@ def test_btk_register_judges_btk_part_handover_counts():
     orig = pline("#6218", "2026-12-09T10:43:21Z", note='"Refund applied to #6446 replacement order."')
     repl = pline("#6446", "2026-12-14T06:03:30Z", "2026-12-22T03:27:22Z@SUCCESS@BTK@-", tags="REPLACEMENT",
                  assigned="BTK", note='"Monogram: ABC. Replaces the box on #6218."')
-    ev = evall(orig, repl, today=D(2027, 1, 2))
+    ev = evall(orig, repl, today=D(2027, 1, 8))                               # due 7 Jan (close-down skipped)
     assert ev[6446].late and ev[6446].dispatched is None                      # Fault Log: not dispatched to customer
     assert ev[6446].btk_involved and ev[6446].btk_done == D(2026, 12, 22)
     bt = s.build_state(BT, btk_values([btk_row(6446, disp="22 Dec 2026")]), 500)
-    p = s.plan_sheet(bt, ev, D(2027, 1, 2), PERS, XMAS)
+    p = s.plan_sheet(bt, ev, D(2027, 1, 8), PERS, XMAS)
     assert [(r, n) for r, n, _ in p.removes] == [(9, 6446)]                  # BTK's part was on time
 
 
@@ -766,3 +768,15 @@ def test_scan_on_cancelled_rerecorded_fulfilment_counts():
     assert o.dispatched == D(2026, 12, 7) and not o.late and "cancelled, re-recorded" in o.basis   # 7 Dec Melbourne
     no_scan = pev(pline("#5870", "2026-11-29T07:55:35Z", "2026-12-11T03:38:38Z@SUCCESS@New3PL@-@P"), today=D(2027, 1, 2))
     assert no_scan.dispatched is None and no_scan.late
+
+
+def test_close_down_23_dec_to_first_working_monday():
+    pub = {D.fromisoformat(d) for d in CFG["vic_public_holidays"]}
+    days = s.shutdown_days(CFG, pub)
+    assert min(d for d in days if d.year == 2026) == D(2026, 12, 23)
+    assert max(d for d in days if d < D(2027, 6, 1)) == D(2027, 1, 3)        # reopens Mon 4 Jan 2027
+    assert max(days) == D(2028, 1, 9)                                         # Mon 3 Jan 2028 is a holiday
+    assert D(2027, 1, 4) not in days and D(2028, 1, 10) not in days
+    # Applies to standard orders too: ordered Tue 22 Dec, 2 business days -> Tue 5 Jan.
+    o = s.evaluate_all({1: s.parse_order_line(line("#1", "2026-12-21T22:00:00Z"))}, HOL, D(2027, 1, 2), TZ, CFG)[1]
+    assert o.due == D(2027, 1, 5) and not o.late

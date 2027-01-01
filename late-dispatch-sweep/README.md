@@ -30,7 +30,9 @@ An order that has had one parcel sent but still has items to come counts as **no
 
 ## Personalised (monogrammed) orders
 
-Orders tagged **Personalisation** have a customer promise of 7–13 business days. The sweep uses **13 business days from the original order date** (Melbourne), not counting weekends or the Victorian public holidays in `vic_public_holidays` in `config.json`, which it also writes into each sheet's holiday column.
+Orders tagged **Personalisation** have a customer promise of 7–13 business days. The sweep uses **13 business days from the original order date** (Melbourne), not counting weekends, the Victorian public holidays in `vic_public_holidays` in `config.json`, or the yearly close-down (below), all of which it writes into each sheet's holiday column.
+
+**Yearly close-down.** The warehouses and AusCraft close every year from 23 Dec until the first working Monday in January (a Monday that's a public holiday doesn't count: in 2028 they reopen Mon 10 Jan because Mon 3 Jan is New Year's Day observed). Those days aren't business days for **any** order, standard or personalised. Set in `shutdown` in `config.json`; it's worked out for every year whose January holidays are in `vic_public_holidays`, so add each new year's holidays there.
 
 - **A handover is not dispatch.** Shopify marks a personalised parcel fulfilled when its label is made, which is when it's handed to AusCraft, often days before it's posted. A parcel that goes through AusCraft (it holds a "Personalised …" item, or has an AusCraft label, tracking starting `39GK`) counts as dispatched only at its **first carrier scan**. Parcels a warehouse sent straight to the customer count on their fulfilment date, as for standard orders. If Shopify cancelled a fulfilment after the parcel was posted and recorded it again without tracking, the cancelled record's scans count.
 - **Every item counts.** A personalised order is dispatched when nothing is left unsent and every AusCraft parcel has been scanned: the date is the last parcel's.

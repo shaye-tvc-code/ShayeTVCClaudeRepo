@@ -472,6 +472,8 @@ def evaluate_all(raw_orders: dict[int, dict], holidays: set[dt.date], today: dt.
         personal = personal_cfg(cfg)   # adds the Victorian public holidays from config
     cfg = dict(cfg, personalisation=personal)
     mapping, days = cfg["location_to_3pl"], cfg["promise_business_days"]
+    # Warehouses are closed on public holidays and over the close-down for every order.
+    holidays = personal_holidays(holidays, personal)
     out = {n: evaluate(r, holidays, today, tz, mapping, days, personal) for n, r in raw_orders.items()}
     roots = chains(raw_orders)
     groups: dict[int, list[int]] = {}
@@ -1137,7 +1139,9 @@ def personal_cfg(cfg: dict) -> dict:
     personal = dict(cfg.get("personalisation") or {})
     personal.setdefault("promise_business_days", 13)
     personal.setdefault("promise_text", "7-13 business days")
-    personal["_holidays"] = {dt.date.fromisoformat(d) for d in cfg.get("vic_public_holidays", [])}
+    public = {dt.date.fromisoformat(d) for d in cfg.get("vic_public_holidays", [])}
+    # Public holidays plus the yearly warehouse/AusCraft close-down (weekdays only matter).
+    personal["_holidays"] = public | {d for d in shutdown_days(cfg, public) if d.weekday() < 5}
     return personal
 
 
@@ -1165,6 +1169,26 @@ def cmd_explain(cfg, args) -> int:
         print(f"#{o.number}: placed {o.placed:%a %d %b %Y %H:%M}{chain} | {kind} | due {o.due:%a %d %b %Y} | {disp}")
         print(f"    {verdict}; {o.basis or 'first Shopify fulfilment'}")
     return 0
+
+
+def shutdown_days(cfg: dict, public: set[dt.date]) -> set[dt.date]:
+    """The yearly close-down: from `shutdown.starts` (23 Dec) up to, not including,
+    the first working Monday in January (a Monday that is a public holiday doesn't
+    count). Worked out for every year whose following January is in the holiday list."""
+    sd = cfg.get("shutdown")
+    if not sd:
+        return set()
+    month, day = (int(x) for x in sd["starts"].split("-"))
+    out = set()
+    for year in sorted({h.year - 1 for h in public if h.month == 1}):
+        d = dt.date(year, month, day)
+        reopen = dt.date(year + 1, 1, 1)
+        while reopen.weekday() != 0 or reopen in public:
+            reopen += dt.timedelta(days=1)
+        while d < reopen:
+            out.add(d)
+            d += dt.timedelta(days=1)
+    return out
 
 
 def cmd_should_run(cfg, args) -> int:
