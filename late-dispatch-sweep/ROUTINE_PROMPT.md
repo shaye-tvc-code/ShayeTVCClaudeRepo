@@ -9,6 +9,7 @@
 - Mode: `mode` in `late-dispatch-sweep/config.json` is `live` (writes to the sheets). Set it to `dry_run` to read and log without writing.
 - Plain-English explainer for the team: the "Late Dispatch Sweep" tab of the Google Doc "Routines and Automations" (internal, never share with BTK): https://docs.google.com/document/d/1ONyBG2WuVbE0WP13OhEEGIhaj01A9Ie7CfTR_jOxaos/edit . **Whenever this routine or its config changes, update that tab in place (same link) and its "Last updated" date.**
 - Pause: open the routine and turn it off (or set `mode` to `dry_run` to keep the logs without writing).
+- BTK stopped dispatching on `btk_register.dispatch_ended` (2 Jan 2027): from then the BTK Service Register takes no new rows (its open rows still update), and orders with items still assigned to BTK are flagged in the Fault Log for moving to Precision.
 - Holidays and close-down: each year, add the next year's Victorian public holidays to `vic_public_holidays` in `config.json`. The yearly close-down (23 Dec to the first working Monday in January, `shutdown`) is worked out from that list and written into both sheets' holiday columns with the public holidays.
 - Personalised orders: `personalisation.writes_enabled` in `config.json`. While it is `false`, the plan shows every personalised-order change (removals, corrections, new rows, public holidays to add) but none of it is written; standard orders are written as normal. Set it to `true` once the dry run has been checked.
 

@@ -62,6 +62,7 @@
     "tab": "Late dispatch",
     "sheet_id": 900200,
     "first_data_row": 9,
+    "dispatch_ended": "2027-01-02",
     "statuses": {
       "open": "Not yet dispatched",
       "late": "Dispatched late"

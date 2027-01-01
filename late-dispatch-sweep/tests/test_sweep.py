@@ -780,3 +780,50 @@ def test_close_down_23_dec_to_first_working_monday():
     # Applies to standard orders too: ordered Tue 22 Dec, 2 business days -> Tue 5 Jan.
     o = s.evaluate_all({1: s.parse_order_line(line("#1", "2026-12-21T22:00:00Z"))}, HOL, D(2027, 1, 2), TZ, CFG)[1]
     assert o.due == D(2027, 1, 5) and not o.late
+
+
+# ---- BTK stopped dispatching on 2 Jan 2027 -----------------------------------
+
+@pytest.fixture
+def btk_ended(monkeypatch):
+    monkeypatch.setattr(s, "_BTK_END", D(2027, 1, 2))
+    monkeypatch.setattr(s, "_TODAY", D(2027, 1, 2))
+
+
+def test_config_has_btk_end_date():
+    assert CFG["btk_register"]["dispatch_ended"] == "2027-01-02"
+
+
+def test_btk_register_takes_no_new_rows_after_the_end(btk_ended):
+    o = orders(line("#6684", "2026-12-22T06:09:55Z") + " | 1@BTK", today=D(2027, 1, 2))
+    assert o[6684].late and o[6684].unsent_at == ("BTK",)
+    bt = s.build_state(BT, btk_values([btk_row(5008, disp="x")]), 500)
+    p = s.plan_sheet(bt, o, D(2027, 1, 2))
+    assert p.appends == [] and any("closed out" in n for n in p.notes)
+    st = s.build_state(FL, fl_values([fl_row(5008, disp="x")]), 498)
+    fl = s.plan_sheet(st, o, D(2027, 1, 2))
+    assert [a.number for a in fl.appends] == [6684]                            # still tracked internally
+    assert s.new_row_cells(FL, 3, o[6684])[11]["stringValue"].startswith("BTK no longer dispatches (from 2 Jan 2027)")
+
+
+def test_existing_row_still_at_btk_gets_a_note_only_if_blank(btk_ended):
+    st = s.build_state(FL, fl_values([fl_row(6684, status="1. Open – overdue"),
+                                      fl_row(6685, status="1. Open – overdue", notes="chasing BTK")]), 498)
+    o = orders(line("#6684", "2026-12-22T06:09:55Z") + " | 1@BTK",
+               line("#6685", "2026-12-22T06:09:55Z") + " | 1@BTK", today=D(2027, 1, 2))
+    p = s.plan_sheet(st, o, D(2027, 1, 2))
+    assert [(c.row, c.col) for c in p.changes] == [(2, 11)]                    # people's note untouched
+    assert sum("move to Precision" in n for n in p.notes) == 2
+
+
+def test_btk_register_rows_still_close_out(btk_ended):
+    bt = s.build_state(BT, btk_values([btk_row(6413, status="Not yet dispatched")]), 500)
+    o = orders(line("#6413", "2026-12-13T22:33:52Z", "2026-12-29T11:23:29Z"), today=D(2027, 1, 2))
+    got = {(c.row, c.col): c.new for c in s.plan_sheet(bt, o, D(2027, 1, 2)).changes}
+    assert got[(9, 5)] == D(2026, 12, 29) and got[(9, 8)] == "Dispatched late"
+
+
+def test_before_the_end_nothing_is_flagged():
+    o = orders(line("#6684", "2026-12-22T06:09:55Z") + " | 1@BTK", today=D(2027, 1, 2))
+    assert s.btk_flag(o[6684], D(2027, 1, 2), D(2027, 1, 1)) == ""
+    assert s.btk_flag(o[6684], None, D(2027, 1, 2)) == ""

@@ -42,6 +42,10 @@ Orders tagged **Personalisation** have a customer promise of 7–13 business day
 - **Switch.** `personalisation.writes_enabled` in `config.json`. While it's `false`, the plan lists every personalised change but writes none of it.
 - `python3 late-dispatch-sweep/sweep.py explain <orders>` shows how an order was judged.
 
+## BTK stopped dispatching (2 Jan 2027)
+
+From `btk_register.dispatch_ended` in `config.json`, only Precision dispatches. BTK's Service Register is closed out: no new rows are added, but its existing rows keep updating (dispatch dates, status, the "status as at" date) until each is resolved. Any order that still has items assigned to BTK gets a note in the Fault Log ("BTK no longer dispatches …: move to Precision in Shopify", only if the Notes cell is blank) and is listed in the run log; it's still tracked as late in the Fault Log.
+
 ## Rules it never breaks
 
 - The BTK Service Register (shared with BTK) never mentions Precision, New3PL or any other 3PL. Precision orders never go in it, it has no 3PL column, and the helper stops the run if a planned write, or the sheet itself, contains a term from `btk_register.never_mention` in `config.json`.

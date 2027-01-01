@@ -247,6 +247,7 @@ class Order:
     basis: str = ""                    # how the dispatch date was decided (for the plan/explain)
     btk_involved: bool = False         # personalised: BTK held or sent any item
     btk_done: dt.date | None = None    # personalised: when BTK let go of its last item (handover counts)
+    unsent_at: tuple = ()              # 3PLs that still hold unsent items
 
     @property
     def order_date(self) -> dt.date:
@@ -407,7 +408,8 @@ def evaluate(raw: dict, holidays: set[dt.date], today: dt.date, tz: ZoneInfo,
     c = to_local(raw["cancelledAt"], tz)
     return Order(order_number(raw["name"]), placed, due, dispatched, c.date() if c else None,
                  location, tpl, late, excluded, completed, outstanding if good else 0, personalised,
-                 tpls, split, (), None, basis, btk_involved, btk_done)
+                 tpls, split, (), None, basis, btk_involved, btk_done,
+                 tuple(sorted({map_3pl(loc, mapping)[0] for loc in holders})) if outstanding else ())
 
 
 # Replacement orders are separate Shopify orders linked by their notes. On the
@@ -505,9 +507,11 @@ def evaluate_all(raw_orders: dict[int, dict], holidays: set[dt.date], today: dt.
         for m in members:
             o = out[m]
             excl = o.excluded if o.excluded not in ("nothing to ship", None) else ("nothing to ship" if nothing else None)
+            unsent = tuple(sorted({t for mm in members for t in out[mm].unsent_at}))
             out[m] = Order(o.number, placed, due, dispatched, o.cancelled, holder.location, holder.tpl, late,
                            excl, dispatched, holder.outstanding, True, holder.tpls, holder.split,
-                           tuple(members), root if root in raw_orders else members[0], basis, involved, done_btk)
+                           tuple(members), root if root in raw_orders else members[0], basis, involved, done_btk,
+                           unsent)
     return out
 
 
@@ -591,10 +595,20 @@ def personal_note(o: Order, promise_text: str) -> str:
         elif "not sent yet" in o.basis:
             why = "; items not sent yet"
     root = f"; original #{o.root}" if o.root and o.root != o.number else ""
-    return f"Personalised: customer promise {promise_text}, due {short_date(o.due)}{extra}{root}{why}"
+    flag = btk_flag(o, _BTK_END, _TODAY)
+    return (f"Personalised: customer promise {promise_text}, due {short_date(o.due)}{extra}{root}{why}"
+            + (f". {flag}" if flag else ""))
 
 
-MACHINE_NOTE = re.compile(r"^\s*(Personalised( order)?:|Cancelled in Shopify)", re.I)
+MACHINE_NOTE = re.compile(r"^\s*(Personalised( order)?:|Cancelled in Shopify|BTK no longer dispatches)", re.I)
+
+
+def btk_flag(o: "Order", ended: dt.date | None, today: dt.date) -> str:
+    """After BTK stopped dispatching, an item still assigned to BTK will never ship
+    unless it's moved to Precision in Shopify."""
+    if ended and today >= ended and "BTK" in o.unsent_at:
+        return f"BTK no longer dispatches (from {short_date(ended)}): item(s) still assigned to BTK; move to Precision in Shopify"
+    return ""
 HUMAN_STATUSES = {"raised with 3pl", "customer contacted"}
 
 
@@ -614,7 +628,8 @@ def new_row_cells(L: Layout, n: int, o: Order, promise_days: int = 13,
         else:
             due_cell = {"formulaValue": f"=WORKDAY(B{n},2,{h})"}
             over_cell = {"formulaValue": f'=IF(E{n}="","",F{n}-2)'}
-            note = None
+            flag = btk_flag(o, _BTK_END, _TODAY)
+            note = {"stringValue": flag} if flag else None
         return [
             {"numberValue": o.number},                                            # A
             date,                                                                 # B
@@ -829,6 +844,11 @@ def plan_sheet(st: SheetState, orders: dict[int, Order], today: dt.date, persona
                 p.notes.append(f"#{num} (row {row}) was cancelled in Shopify on {short_date(o.cancelled)}; "
                                "left unchanged (this tab has no notes column we may write).")
             continue
+        flag = btk_flag(o, _BTK_END, today) if L.key == "fault_log" else ""
+        if flag:
+            p.notes.append(f"#{num} (row {row}): {flag}.")
+            if L.notes_col is not None and _blank(r[L.notes_col]):
+                p.changes.append(CellChange(row, L.notes_col, "", flag, f"#{num} still assigned to BTK"))
         if (L.tpl_col is not None and o.split and o.tpl and _blank(r[L.dispatched_col])
                 and str(r[L.tpl_col]).strip() != o.tpl):
             p.changes.append(CellChange(row, L.tpl_col, r[L.tpl_col], o.tpl,
@@ -851,6 +871,10 @@ def plan_sheet(st: SheetState, orders: dict[int, Order], today: dt.date, persona
         if o.chain and (num != o.root or any(m in st.by_order for m in o.chain)):
             continue   # a replacement chain gets one row, under the original order
         if L.key == "btk" and ("BTK" not in o.tpls or (o.personalised and not o.btk_involved)):
+            continue
+        if L.key == "btk" and _BTK_END and today >= _BTK_END:
+            p.notes.append(f"#{num} not added: BTK's register is closed out (BTK stopped dispatching "
+                           f"{short_date(_BTK_END)}); it is in the Fault Log.")
             continue
         p.appends.append(o)
     if personal and personal.get("_holidays"):
@@ -991,6 +1015,8 @@ def build_requests(st: SheetState, plan: Plan, snapshot: dict[int, list[dict]] |
 
 
 _PROMISE = (13, "7-13 business days")   # set from config in cmd_plan
+_BTK_END: dt.date | None = None           # btk_register.dispatch_ended, set in cmd_plan
+_TODAY: dt.date = dt.date.today()
 
 
 def only_standard(plan: Plan) -> Plan:
@@ -1233,8 +1259,10 @@ def cmd_plan(cfg, args) -> int:
     mapping = cfg["location_to_3pl"]
     cutoffs = {k: dt.time.fromisoformat(v) for k, v in cfg["cutoffs"].items()}
     personal = personal_cfg(cfg)
-    global _PROMISE
+    global _PROMISE, _BTK_END, _TODAY
     _PROMISE = (personal["promise_business_days"], personal["promise_text"])
+    end = cfg["btk_register"].get("dispatch_ended")
+    _BTK_END, _TODAY = (dt.date.fromisoformat(end) if end else None), today
     per_sheet = [evaluate_all(raw, st.holidays, today, tz, cfg) for st in states]
     plans = [plan_sheet(st, o, today, personal, personal_holidays(st.holidays, personal))
              for st, o in zip(states, per_sheet)]
