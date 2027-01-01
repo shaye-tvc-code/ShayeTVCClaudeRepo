@@ -10,7 +10,8 @@
 - Plain-English explainer for the team: the "Late Dispatch Sweep" tab of the Google Doc "Routines and Automations" (internal, never share with BTK): https://docs.google.com/document/d/1ONyBG2WuVbE0WP13OhEEGIhaj01A9Ie7CfTR_jOxaos/edit . **Whenever this routine or its config changes, update that tab in place (same link) and its "Last updated" date.**
 - Pause: open the routine and turn it off (or set `mode` to `dry_run` to keep the logs without writing).
 - BTK stopped dispatching on `btk_register.dispatch_ended` (2 Jan 2027): from then the BTK Service Register takes no new rows (its open rows still update), and orders with items still assigned to BTK are flagged in the Fault Log for moving to Precision.
-- Holidays and close-down: each year, add the next year's Victorian public holidays to `vic_public_holidays` in `config.json`. The yearly close-down (23 Dec to the first working Monday in January, `shutdown`) is worked out from that list and written into both sheets' holiday columns with the public holidays.
+- Holidays and close-down: each year, add the next year's official Victorian public holidays to `vic_public_holidays` in `config.json` (including the additional Christmas/Boxing Day/New Year days when they fall on a weekend). A holiday not yet confirmed on the official list (the 2027 Friday before the AFL Grand Final) goes in `unconfirmed_holidays` instead: the plan flags it every run and it is not counted or written until its date is moved into `vic_public_holidays`. The sheets' holiday columns keep every date already in them and gain any missing official holiday; they are never replaced by a shorter list. The yearly close-down (23 Dec to the first working Monday in January, `shutdown`) is counted by the helper but not written into the holiday columns (they are the public-holiday calendars).
+- Fault Log layout: row 1 is a last-updated/by row (A1 "Last updated", B1 time with timezone, C1 "Updated by", D1 who), row 2 holds the headings, data starts in row 3. The helper finds the headings row itself (`header_first_cell`) and checks the headings of the columns it uses (`header_checks`); if they have moved it stops. Its holiday reference is `FILTER($N$3:$N,ISNUMBER($N$3:$N))`, so text in a holiday cell can't break WORKDAY/NETWORKDAYS. The BTK register keeps its own layout (title rows, data from row 9, holidays `$L$9:$L`).
 - Personalised orders: `personalisation.writes_enabled` in `config.json`. While it is `false`, the plan shows every personalised-order change (removals, corrections, new rows, public holidays to add) but none of it is written; standard orders are written as normal. Set it to `true` once the dry run has been checked.
 
 ---
@@ -54,7 +55,7 @@ Create `late-dispatch-sweep/work/` if it doesn't exist and empty it.
    ```
 
    - `name`, `createdAt`, `cancelledAt`: exactly as Shopify returns them (`cancelledAt` null → `-`).
-   - `tags`: comma-separated, or `-` if none.
+   - `tags`: comma-separated, or `-` if none. Replace any `|` inside a tag with `/` (a tag such as `Stackers AU | Shop | All Customers` would otherwise break the line).
    - `purchasingEntity`: its `__typename` (`Customer` or `PurchasingCompany`), or `-` if null.
    - `shippable`: `Y` if any line item has `requiresShipping: true`, otherwise `N`.
    - `fulfilments`: every fulfilment as `createdAt@status@location name`, joined with `;`, or `-` if none. (Personalised orders add a fourth part, `@firstScan`: see step 2b.)
@@ -105,7 +106,8 @@ For each sheet:
 | `btk` | `1Ft40Pz5aW5yVD5gsz3lUeRtDvdXiYcDKMS3zhOIXQOg` | `'Late dispatch'!A1:L` |
 
 1. `get_spreadsheet` with `fields: ["revisionId", "sheets.properties.sheetId", "sheets.properties.title", "sheets.properties.gridProperties.rowCount"]`. Find the "Late dispatch" tab. If its `sheetId` isn't the one in `config.json`, stop (failed: "Late dispatch tab id changed").
-2. `get_values` for the range above. Save the result as JSON `{"values": [...]}` to `late-dispatch-sweep/work/fault_log.json` or `btk.json`, copying every row and cell exactly (keep empty strings and short rows as returned).
+2. `get_values` for the range above. Save the result as JSON `{"values": [...]}` to `late-dispatch-sweep/work/fault_log.json` or `btk.json`, copying every row and cell exactly (keep empty strings and short rows as returned). Include the rows above the headings (Fault Log row 1 is metadata, row 2 the headings): the helper finds the headings itself.
+3. Holiday cells: `get_spreadsheet` with `includeGridData: true`, `ranges` = `['Late dispatch'!N3:N]` (Fault Log) or `['Late dispatch'!L9:L]` (BTK) and `fields: ["sheets.data.startRow", "sheets.data.rowData.values.userEnteredValue"]`. Save the result exactly as returned to `work/fault_log_holiday_cells.json` or `work/btk_holiday_cells.json`. (A cell holding text, even an empty-text "", instead of a date makes the plan rewrite that holiday column so the cell is truly blank.)
 
 Then write `late-dispatch-sweep/work/meta.json`:
 ```json
@@ -115,7 +117,7 @@ Then write `late-dispatch-sweep/work/meta.json`:
 
 ## 4. Older open orders
 
-Run `H stale`. If it prints `NONE`, go on. Otherwise it prints a search string such as `name:#4801 OR name:#4802`: these are older open orders and originals or replacements named in order notes. Run the step 2b query with `q` set to that string and append those orders to `orders.txt` in the step 2b format (with `@firstScan`). Run `H stale` again until it prints `NONE` (at most 3 times).
+Run `H stale`. If it prints `NONE`, go on. Otherwise it prints a search string such as `name:#4801 OR name:#4802`: these are older open orders and originals or replacements named in order notes. Run the step 2b query with `q` set to that string and write those orders to `orders.txt` in the step 2b format (with `@firstScan`), **replacing** any line already there for the same order (a replacement order that isn't tagged Personalisation but belongs to a personalised order's chain is listed here so its carrier scans can be read). Run `H stale` again until it prints `NONE` (at most 3 times).
 
 ## 5. Plan
 
@@ -144,8 +146,9 @@ For each of `fault_log` then `btk` that is listed after "Writes needed":
 
 If you wrote anything in step 6:
 
-1. `get_values` both ranges again and save them to `work/fault_log_after.json` and `work/btk_after.json` (same format as step 3).
-2. Run `H verify`. If it reports `FAILED`: call `update_spreadsheet` with `work/btk_rollback.json`, then with `work/fault_log_rollback.json` (each only if that sheet was written), then stop (failed, with the verify output and "rolled back").
+1. `get_values` both ranges again and save them to `work/fault_log_after.json` and `work/btk_after.json` (same format as step 3), and read the holiday cells again as in step 3.3, saving them to `work/fault_log_holiday_cells_after.json` and `work/btk_holiday_cells_after.json`.
+2. Run `H verify`. It checks for formula errors, BTK's counts, that the rows above the headings (metadata and headings) are unchanged, that column M (customer context) is unchanged for every order still in the tab, and that holiday cells hold real dates or are truly blank. If it reports `FAILED`: call `update_spreadsheet` with `work/btk_rollback.json`, then with `work/fault_log_rollback.json` (each only if that sheet was written), then stop (failed, with the verify output and "rolled back").
+3. Only when verify passed and the Fault Log was written: run `H stamp`. If it writes `work/fault_log_stamp_requests.json`, call `update_spreadsheet` with that file's `spreadsheetId` and `requests` exactly. It sets B1 to the actual update time with timezone (e.g. `02 Jan 2027 10:41:07 AEDT +1100`) and D1 to `Claude`; A1 and C1 are left as they are, and no other tab or the BTK register is stamped. If this call fails, say so in the log; the data writes stand.
 
 ## 8. Log
 
