@@ -16,7 +16,8 @@ D = dt.date
 CFG = json.loads((Path(s.__file__).parent / "config.json").read_text())
 LIVE_FL, BT = s.layouts(CFG)
 # The sample sheets below use the original layout (header row 1, data from row 2).
-FL = s.layouts(dict(CFG, fault_log=dict(CFG["fault_log"], first_data_row=2, holiday_ref="$N$2:$N")))[0]
+FL = s.layouts(dict(CFG, fault_log=dict(CFG["fault_log"], first_data_row=2, holiday_ref="$N$2:$N",
+                                       date_pattern="ddd d mmm yyyy")))[0]
 
 
 def line(name, created, fulfilled="-", loc="BTK", assigned="BTK", cancelled="-", tags="-", pe="Customer", ship="Y"):
@@ -397,7 +398,7 @@ L5190 = pline("#5190", "2026-11-13T10:52:03Z", "2026-11-19T05:48:27Z@SUCCESS@New
 def test_personalised_config():
     c = CFG["personalisation"]
     assert c["tag"] == "Personalisation" and c["promise_business_days"] == 13
-    assert c["writes_enabled"] is False                       # off until the layout dry run is approved
+    assert c["writes_enabled"] is True                        # approved 2 Jan 2027 after the layout dry run
     assert "2027-10-01" not in CFG["vic_public_holidays"]     # AFL Grand Final Friday 2027: not confirmed
     assert any(u["year"] == 2027 for u in CFG["unconfirmed_holidays"])
     assert {"2026-12-25", "2026-12-28", "2027-01-01", "2027-01-26"} <= set(CFG["vic_public_holidays"])
@@ -843,7 +844,7 @@ def test_before_the_end_nothing_is_flagged():
 def test_live_fault_log_layout_title_row_and_filtered_holidays():
     # 2 Jan 2027: a "Last updated" row was added above the headers; formulas read holidays
     # through FILTER(..., ISNUMBER(...)) so a blank-text cell can't break WORKDAY.
-    assert LIVE_FL.first_data_row == 3
+    assert LIVE_FL.first_data_row == 3 and LIVE_FL.date_pattern == "dd mmm yyyy"   # as the live sheet shows
     assert LIVE_FL.hol_range == "FILTER($N$3:$N,ISNUMBER($N$3:$N))"
     o = orders(line("#7000", "2027-01-05T01:00:00Z"), today=D(2027, 1, 5))[7000]
     cells = s.new_row_cells(LIVE_FL, 300, o)

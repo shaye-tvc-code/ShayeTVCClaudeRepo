@@ -21,7 +21,7 @@
     "promise_business_days": 13,
     "promise_text": "7-13 business days",
     "lookback_days": 60,
-    "writes_enabled": false,
+    "writes_enabled": true,
     "auscraft_tracking_prefixes": [
       "39GK"
     ]
@@ -58,6 +58,7 @@
     "sheet_id": 900100,
     "first_data_row": 3,
     "holiday_ref": "FILTER($N${row}:$N,ISNUMBER($N${row}:$N))",
+    "date_pattern": "dd mmm yyyy",
     "header_first_cell": "Order number",
     "header_checks": {
       "0": "Order number",

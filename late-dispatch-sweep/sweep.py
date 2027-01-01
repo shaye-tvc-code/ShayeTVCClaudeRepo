@@ -576,7 +576,7 @@ def layouts(cfg: dict) -> tuple[Layout, Layout]:
     fl = Layout("fault_log", "Order Fault Log", f["spreadsheet_id"], f["tab"], f["sheet_id"],
                 f["first_data_row"], last_col=11, dispatched_col=4, status_col=10, notes_col=11,
                 holiday_col=13, open_status=fs.get("open", FL_OPEN), late_status=fs.get("late", FL_LATE),
-                date_pattern="ddd d mmm yyyy", tpl_col=7, due_col=3, late_col=6,
+                date_pattern=f.get("date_pattern", "ddd d mmm yyyy"), tpl_col=7, due_col=3, late_col=6,
                 keep_cols=(11, 12), hol_range=f.get("holiday_ref", "$N$2:$N").replace("{row}", str(f["first_data_row"])),
                 hol_template=f.get("holiday_ref", "") if "{row}" in f.get("holiday_ref", "") else "",
                 header_first_cell=f.get("header_first_cell", ""),
@@ -1328,7 +1328,9 @@ def protected_column_changes(L: Layout, before: list[list], after: list[list]) -
     Lb, La = live_layout(L, before), live_layout(L, after)
     if Lb.first_data_row != La.first_data_row:
         probs.append(f"{L.label}: headings row moved from {Lb.first_data_row - 1} to {La.first_data_row - 1}")
-    for i in range(Lb.first_data_row - 1):
+    # Only a tab with a detected headings row (the Fault Log's metadata + headings);
+    # the BTK register's title rows carry the status date and counts, which change.
+    for i in range(Lb.first_data_row - 1 if L.header_first_cell else 0):
         b = [str(v) for v in (before[i] if i < len(before) else [])]
         a = [str(v) for v in (after[i] if i < len(after) else [])]
         if b + [""] * (len(a) - len(b)) != a + [""] * (len(b) - len(a)):

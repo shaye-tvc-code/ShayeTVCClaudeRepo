@@ -253,3 +253,18 @@ def test_rollback_restores_every_value_and_link():
 def test_stamp_format():
     now = dt.datetime(2027, 1, 2, 10, 41, 7, tzinfo=TZ)
     assert s.stamp_text(now) == "02 Jan 2027 10:41:07 AEDT +1100"
+
+
+def test_btk_title_rows_may_change_but_comments_may_not():
+    cfg_bt = s.layouts(CFG)[1]
+    before = [["title"], ["status as at 1 January 2027"], [], ["Orders dispatched late", "1"], [], [], [], ["Order"],
+              ["#5001", "", "", "", "", "", "", "", "Dispatched late", "BTK note"]]
+    after = [list(r) for r in before]
+    after[1] = ["status as at 2 January 2027"]
+    after[3] = ["Orders dispatched late", "2"]
+    assert s.protected_column_changes(cfg_bt, before, after) == []
+    after[8][9] = "changed"
+    assert s.protected_column_changes(cfg_bt, before, after) == ["BTK Service Register: J changed for order 5001"]
+    fl_before = [["Last updated", "x", "Updated by", "Viktor"], HEADINGS]
+    fl_after = [["Last updated", "y", "Updated by", "Viktor"], HEADINGS]
+    assert s.protected_column_changes(FL, fl_before, fl_after) == ["Order Fault Log: row 1 (metadata/headings) changed"]
