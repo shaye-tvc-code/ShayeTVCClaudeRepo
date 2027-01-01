@@ -17,7 +17,7 @@ CFG = json.loads((Path(s.__file__).parent / "config.json").read_text())
 LIVE_FL, BT = s.layouts(CFG)
 # The sample sheets below use the original layout (header row 1, data from row 2).
 FL = s.layouts(dict(CFG, fault_log=dict(CFG["fault_log"], first_data_row=2, holiday_ref="$N$2:$N",
-                                       date_pattern="ddd d mmm yyyy")))[0]
+                                       date_pattern="ddd d mmm yyyy", order_col=0, date_col=1)))[0]
 
 
 def line(name, created, fulfilled="-", loc="BTK", assigned="BTK", cancelled="-", tags="-", pe="Customer", ship="Y"):
@@ -228,7 +228,7 @@ def test_requests_and_rollback():
     cps = [r["copyPaste"] for r in fwd if "copyPaste" in r]
     assert {c["pasteType"] for c in cps} == {"PASTE_FORMAT", "PASTE_DATA_VALIDATION"}
     assert cps[0]["source"]["startRowIndex"] == 1 and cps[0]["destination"]["endColumnIndex"] == 12
-    assert len(back) == 3
+    assert len(back) == 4   # cell restore, new-row values, new-row link, holiday
     assert back[0]["updateCells"]["rows"][0]["values"][0] == {"userEnteredValue": {"stringValue": "Open – overdue"}}
 
 
@@ -398,7 +398,7 @@ L5190 = pline("#5190", "2026-11-13T10:52:03Z", "2026-11-19T05:48:27Z@SUCCESS@New
 def test_personalised_config():
     c = CFG["personalisation"]
     assert c["tag"] == "Personalisation" and c["promise_business_days"] == 13
-    assert c["writes_enabled"] is True                        # approved 2 Jan 2027 after the layout dry run
+    assert c["writes_enabled"] is False                       # off until the A/B layout + evidence dry run is approved
     assert "2027-10-01" not in CFG["vic_public_holidays"]     # AFL Grand Final Friday 2027: not confirmed
     assert any(u["year"] == 2027 for u in CFG["unconfirmed_holidays"])
     assert {"2026-12-25", "2026-12-28", "2027-01-01", "2027-01-26"} <= set(CFG["vic_public_holidays"])
@@ -485,12 +485,17 @@ def test_replaced_order_without_tracking_does_not_block_chain():
 
 def test_chain_gets_one_row_under_the_original():
     orig = pline("#5318", "2026-11-16T13:04:33Z", "2026-11-19T05:49:14Z@SUCCESS@New3PL@2026-11-25T07:12:59Z")
-    repl = pline("#5989", "2026-11-30T23:22:00Z", "2026-12-18T04:50:00Z@SUCCESS@BTK@-", assigned="BTK",
-                 note='"Previous order #5318."')
+    repl = pline("#5989", "2026-11-30T23:22:00Z", "2026-12-18T04:50:00Z@SUCCESS@BTK@2026-12-18T07:00:00Z",
+                 assigned="BTK", note='"Previous order #5318."')
     ev = evall(orig, repl, today=D(2026, 12, 20))
     st = s.build_state(FL, fl_values([fl_row(5008, disp="x")]), 498)
     p = s.plan_sheet(st, ev, D(2026, 12, 20), PERS, XMAS)
     assert [a.number for a in p.appends] == [5318]
+    # Same chain but the replacement's parcel has no carrier scan: not proof it is outstanding.
+    unscanned = pline("#5989", "2026-11-30T23:22:00Z", "2026-12-18T04:50:00Z@SUCCESS@BTK@-", assigned="BTK",
+                      note='"Previous order #5318."')
+    p2 = s.plan_sheet(st, evall(orig, unscanned, today=D(2026, 12, 20)), D(2026, 12, 20), PERS, XMAS)
+    assert p2.appends == [] and any("#5318" in f and "missing carrier scan" in f for f in p2.flags)
     cells = s.new_row_cells(FL, 3, ev[5318])
     assert cells[3] == {"formulaValue": "=WORKDAY(B3,13,$N$2:$N)"}
     assert cells[6] == {"formulaValue": '=IF(E3="","",NETWORKDAYS(D3+1,E3,$N$2:$N))'}
@@ -539,7 +544,8 @@ def test_late_personalised_row_is_corrected():
     assert ch[(2, 10)] == "4. Dispatched late"                             # machine "Closed" reopened
     assert ch[(2, 11)].startswith("Personalised: customer promise 7-13 business days, due 4 Dec 2026 (with #5989)")
     assert all(col != 12 for _, col in ch)                                 # column M never written
-    assert ch[(3, 4)] == s.CLEAR and ch[(3, 10)] == "1. Open – overdue"    # handover isn't dispatch
+    assert (3, 4) not in ch and (3, 10) not in ch                          # handover only, no scan: not
+    assert any(f.startswith("row 3 #5870") for f in p.flags)                # proof either way -> flagged
     assert (4, 10) not in ch and (4, 11) not in ch                         # people's status/note kept
 
 
@@ -596,7 +602,7 @@ def test_holiday_formula_errors_only_tolerated_when_the_rewrite_will_be_written(
 
 def test_writes_off_keeps_only_standard_actions():
     st = s.build_state(FL, fl_values([fl_row_m(5870, "Fri 11 Dec 2026", "4. Dispatched late", "")]), 498)
-    ev = evall(pline("#5870", "2026-11-29T07:55:00Z", "2026-12-11T03:38:00Z@SUCCESS@New3PL@-"),
+    ev = evall(pline("#5870", "2026-11-29T07:55:00Z", "2026-12-11T03:38:00Z@SUCCESS@New3PL@2026-12-21T00:00:00Z"),
                line("#5900", "2026-11-29T22:00:00Z", "2026-12-04T00:00:00Z"), today=D(2026, 12, 21))
     p = s.plan_sheet(st, ev, D(2026, 12, 21), PERS, XMAS)
     std = s.only_standard(p)
@@ -742,7 +748,9 @@ def test_btk_part_sent_without_scan_is_not_added_to_btk_register():
     bt = s.build_state(BT, btk_values([btk_row(5008, disp="x")]), 500)
     assert s.plan_sheet(bt, o, D(2027, 1, 2), PERS, XMAS).appends == []       # BTK's part done 30 Nov, on time
     st = s.build_state(FL, fl_values([fl_row(5008, disp="x")]), 498)
-    assert [a.number for a in s.plan_sheet(st, o, D(2027, 1, 2), PERS, XMAS).appends] == [5895]
+    fp = s.plan_sheet(st, o, D(2027, 1, 2), PERS, XMAS)
+    assert fp.appends == [] and o[5895].unconfirmed                           # Fault Log: flagged, not opened
+    assert any(f.startswith("#5895") for f in fp.flags)
 
 
 def test_btk_still_holding_personalised_items_is_late_in_btk_register():
@@ -848,7 +856,11 @@ def test_live_fault_log_layout_title_row_and_filtered_holidays():
     assert LIVE_FL.hol_range == "FILTER($N$3:$N,ISNUMBER($N$3:$N))"
     o = orders(line("#7000", "2027-01-05T01:00:00Z"), today=D(2027, 1, 5))[7000]
     cells = s.new_row_cells(LIVE_FL, 300, o)
-    assert cells[3] == {"formulaValue": "=WORKDAY(B300,2,FILTER($N$3:$N,ISNUMBER($N$3:$N)))"}
+    # Since 2 Jan 2027 (later): A = Order date, B = Order number; formulas read the date from A.
+    assert LIVE_FL.order_col == 1 and LIVE_FL.date_col == 0
+    assert cells[0] == {"numberValue": s.date_to_serial(D(2027, 1, 5))} and cells[1] == {"numberValue": 7000}
+    assert cells[3] == {"formulaValue": "=WORKDAY(A300,2,FILTER($N$3:$N,ISNUMBER($N$3:$N)))"}
+    assert "A300-1" in cells[8]["formulaValue"] and "B300" not in json.dumps(cells)
 
 
 def test_stale_lists_untagged_chain_members_without_scans():

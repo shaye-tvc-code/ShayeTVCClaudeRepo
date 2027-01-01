@@ -248,6 +248,8 @@ class Order:
     btk_involved: bool = False         # personalised: BTK held or sent any item
     btk_done: dt.date | None = None    # personalised: when BTK let go of its last item (handover counts)
     unsent_at: tuple = ()              # 3PLs that still hold unsent items
+    unconfirmed: bool = False          # personalised: "not dispatched" rests only on missing carrier scans
+    reviewed: str = ""                 # personalised: decided from recorded evidence (reviewed_orders)
 
     @property
     def order_date(self) -> dt.date:
@@ -528,6 +530,37 @@ def evaluate_all(raw_orders: dict[int, dict], holidays: set[dt.date], today: dt.
                            excl, dispatched, holder.outstanding, True, holder.tpls, holder.split,
                            tuple(members), root if root in raw_orders else members[0], basis, involved, done_btk,
                            unsent)
+    for n, o in out.items():
+        if o.personalised and o.dispatched is None and not o.cancelled and not o.excluded:
+            # Missing public carrier scans don't prove the customer is still waiting.
+            if "not scanned by the carrier" in o.basis and "not sent yet" not in o.basis:
+                out[n] = replace(o, unconfirmed=True)
+    return apply_reviewed(out, cfg.get("reviewed_orders", []))
+
+
+def apply_reviewed(out: dict[int, "Order"], entries: list[dict]) -> dict[int, "Order"]:
+    """Source-backed decisions recorded in config.json `reviewed_orders` (customer
+    receipt confirmed in correspondence, dispatch evidence): they override the
+    scan-based verdict for every order they name and the rest of its chain, so a
+    reviewed on-time order is never added back as open/overdue."""
+    for e in entries:
+        nums = {int(str(x).lstrip("#")) for x in e["orders"]}
+        nums |= {m for n in nums if n in out for m in out[n].chain}
+        when = dt.date.fromisoformat(e["evidence_date"])
+        for n in nums:
+            o = out.get(n)
+            if o is None:
+                continue
+            if e["decision"] == "on_time":
+                disp = o.dispatched if (o.dispatched and o.dispatched <= when) else when
+                late = False
+            elif e["decision"] == "late":
+                disp, late = when, True
+            else:
+                raise SweepError(f"reviewed_orders: decision must be on_time or late, not {e['decision']!r}")
+            out[n] = replace(o, dispatched=disp, completed=disp, late=late, unconfirmed=False,
+                             reviewed=f"{e['evidence']} (reviewed {e.get('reviewed', '?')})",
+                             basis=(o.basis + "; " if o.basis else "") + "reviewed: " + e["evidence"])
     return out
 
 
@@ -561,6 +594,11 @@ class Layout:
     header_checks: tuple = ()    # (column, start of heading text) pairs that must match
     metadata: dict | None = None # last-updated/by row above the headings (Fault Log only)
     bad_holiday_cells: tuple = () # holiday cells holding text (e.g. ""), not dates: force a rewrite
+    order_col: int = 0           # "Order number" column (Fault Log: B since 02 Jan 2027)
+    date_col: int = 1            # "Order date" column (Fault Log: A since 02 Jan 2027)
+    date_heading: str = ""       # heading text of the order-date column (found from the sheet)
+    order_link: str = ""         # Shopify admin URL template with {id}
+    context_col: int | None = None   # customer context (Fault Log M), read for receipt evidence
 
 
 class Formula(str):
@@ -580,6 +618,8 @@ def layouts(cfg: dict) -> tuple[Layout, Layout]:
                 keep_cols=(11, 12), hol_range=f.get("holiday_ref", "$N$2:$N").replace("{row}", str(f["first_data_row"])),
                 hol_template=f.get("holiday_ref", "") if "{row}" in f.get("holiday_ref", "") else "",
                 header_first_cell=f.get("header_first_cell", ""),
+                date_heading=f.get("date_heading", ""), order_link=f.get("order_link", ""), context_col=12,
+                order_col=f.get("order_col", 0), date_col=f.get("date_col", 1),
                 header_checks=tuple((int(k), v) for k, v in (f.get("header_checks") or {}).items()),
                 metadata=f.get("metadata"))
     # BTK column J is "BTK comment": never written, so there is no notes column.
@@ -591,7 +631,7 @@ def layouts(cfg: dict) -> tuple[Layout, Layout]:
 
 
 def personal_due_formula(L: Layout, n: int, days: int) -> str:
-    return f"=WORKDAY(B{n},{days},{L.hol_range})"
+    return f"=WORKDAY({col_letter(L.date_col)}{n},{days},{L.hol_range})"
 
 
 def personal_due_value(L: Layout, n: int, o: "Order", days: int):
@@ -644,28 +684,28 @@ def new_row_cells(L: Layout, n: int, o: Order, promise_days: int = 13,
     time = {"numberValue": time_to_fraction(o.placed.time())}
     disp = {"numberValue": date_to_serial(o.dispatched)} if o.dispatched else None
     if L.key == "fault_log":
-        h = L.hol_range
+        h, B = L.hol_range, col_letter(L.date_col)   # B = the order-date column (A since 02 Jan 2027)
         if o.personalised:
             dv = personal_due_value(L, n, o, promise_days)
             due_cell = {"formulaValue": str(dv)} if isinstance(dv, Formula) else {"numberValue": date_to_serial(dv)}
             over_cell = {"formulaValue": personal_late_formula(L, n)}
             note = {"stringValue": personal_note(o, promise_text)}
         else:
-            due_cell = {"formulaValue": f"=WORKDAY(B{n},2,{h})"}
+            due_cell = {"formulaValue": f"=WORKDAY({B}{n},2,{h})"}
             over_cell = {"formulaValue": f'=IF(E{n}="","",F{n}-2)'}
             flag = btk_flag(o, _BTK_END, _TODAY)
             note = {"stringValue": flag} if flag else None
-        return [
-            {"numberValue": o.number},                                            # A
-            date,                                                                 # B
+        first_two = [None, None]
+        first_two[L.order_col], first_two[L.date_col] = {"numberValue": o.number}, date
+        return first_two + [                                                      # A, B (order no./date)
             time,                                                                 # C
             due_cell,                                                             # D
             disp,                                                                 # E
-            {"formulaValue": f'=IF(E{n}="","",NETWORKDAYS(B{n}+1,E{n},{h}))'},    # F
+            {"formulaValue": f'=IF(E{n}="","",NETWORKDAYS({B}{n}+1,E{n},{h}))'},  # F
             over_cell,                                                            # G
             {"stringValue": o.tpl or ""},                                         # H
-            {"formulaValue": f'=IF(AND(WORKDAY(B{n}-1,1,{h})=B{n},C{n}<IF(H{n}="Precision",'
-                             f'TIME(6,0,0),TIME(12,0,0))),B{n},WORKDAY(B{n},1,{h}))'},  # I
+            {"formulaValue": f'=IF(AND(WORKDAY({B}{n}-1,1,{h})={B}{n},C{n}<IF(H{n}="Precision",'
+                             f'TIME(6,0,0),TIME(12,0,0))),{B}{n},WORKDAY({B}{n},1,{h}))'},  # I
             {"formulaValue": f'=IF(E{n}="","",NETWORKDAYS(I{n},E{n},{h})-1)'},     # J
             {"stringValue": L.late_status if o.dispatched else L.open_status},    # K
             note,                                                                 # L notes (new rows only)
@@ -703,6 +743,8 @@ class SheetState:
     last_data_row: int
     holidays: set[dt.date]
     a2: str | None
+    links: dict | None = None    # sheet row -> order link in the order-number cell (None: not read)
+    context: dict = field(default_factory=dict)   # unused placeholder for compatibility
 
 
 def live_layout(L: Layout, values: list[list]) -> Layout:
@@ -713,21 +755,54 @@ def live_layout(L: Layout, values: list[list]) -> Layout:
     if not L.header_first_cell:
         return L
     want = L.header_first_cell.strip().lower()
-    found = None
+    found, order_col = None, None
     for i, r in enumerate(values[:15]):
-        if r and str(r[0]).strip().lower() == want:
-            found = i + 1
+        cells = [str(v).strip().lower() for v in (r or [])]
+        if want in cells[:4]:
+            found, order_col = i + 1, cells.index(want)
             break
     if found is None:
-        raise SweepError(f"{L.label}: no headings row with '{L.header_first_cell}' in column A "
+        raise SweepError(f"{L.label}: no headings row with '{L.header_first_cell}' in columns A-D "
                          "in the first 15 rows; the tab layout changed, stop")
     head = list(values[found - 1]) + [""] * 30
+    date_col = L.date_col
+    if L.date_heading:
+        cells = [str(v).strip().lower() for v in head[:4]]
+        if L.date_heading.strip().lower() not in cells:
+            raise SweepError(f"{L.label}: no '{L.date_heading}' heading in row {found}, columns A-D; stop")
+        date_col = cells.index(L.date_heading.strip().lower())
+    if {order_col, date_col} != {0, 1}:
+        raise SweepError(f"{L.label}: order number/date headings are in columns {col_letter(order_col)}/"
+                         f"{col_letter(date_col)}; only A and B (either order) are supported; stop")
     for col, start in L.header_checks:
         if not str(head[col]).strip().lower().startswith(start.lower()):
             raise SweepError(f"{L.label}: heading {col_letter(col)}{found} is '{head[col]}', expected "
                              f"'{start}...'; columns may have moved, stop")
     hol = L.hol_template.replace("{row}", str(found + 1)) if L.hol_template else L.hol_range
-    return replace(L, first_data_row=found + 1, hol_range=hol)
+    return replace(L, first_data_row=found + 1, hol_range=hol, order_col=order_col, date_col=date_col)
+
+
+def link_problems(L: Layout, before: list[list], before_links: dict, after: list[list],
+                  after_links: dict) -> list[str]:
+    """Every order link that was there must still be there, unchanged; an order
+    that had none may only gain its verified Shopify link (order_ids.json)."""
+    def by_order(vals, links):
+        LL = live_layout(L, vals)
+        out = {}
+        for i, r in enumerate(vals[LL.first_data_row - 1:], LL.first_data_row):
+            num = order_number(r[LL.order_col]) if len(r) > LL.order_col else None
+            if num is not None:
+                out[num] = links.get(i)
+        return out
+    b, a = by_order(before, before_links), by_order(after, after_links)
+    probs = []
+    for num, url in a.items():
+        if num in b and b[num]:
+            if url != b[num]:
+                probs.append(f"{L.label}: order {num} link changed or lost")
+        elif url and url != order_url(L, num):
+            probs.append(f"{L.label}: order {num} has a link that is not its verified Shopify link")
+    return probs
 
 
 def holiday_cell_problems(L: Layout, grid) -> tuple:
@@ -769,7 +844,7 @@ def build_state(L: Layout, values: list[list], row_count: int) -> SheetState:
                 raise SweepError(f"{L.label}: holiday cell {col_letter(L.holiday_col)}{n}: {e}") from None
         if any(str(v).strip() for v in r[: L.last_col + 1]):
             last = n
-        num = order_number(r[0])
+        num = order_number(r[L.order_col])
         if num is not None:
             if num in by_order:
                 raise SweepError(f"{L.label}: order {num} is in rows {by_order[num]} and {n}; "
@@ -800,6 +875,8 @@ class Plan:
     removes: list[tuple[int, int, str]] = field(default_factory=list)   # (row, order, reason)
     reviews: list[str] = field(default_factory=list)                     # on time but kept (has people's notes)
     holiday_adds: list[tuple[int, dt.date]] = field(default_factory=list)   # rewrite of the holiday column
+    link_adds: list[tuple[int, int, str]] = field(default_factory=list)     # (row, order, url): missing links
+    flags: list[str] = field(default_factory=list)                          # need a person / evidence check
 
 
 def _blank(v) -> bool:
@@ -815,6 +892,9 @@ def status_key(s) -> str:
     "1. " or "4) ", the kind of dash, spacing and case. So "Open – overdue"
     and "1. Open - overdue" match, but "2. Raised with 3PL" never matches open."""
     return _norm_dash(re.sub(r"^\s*\d+\s*[.)]\s*", "", str(s))).casefold()
+
+
+RECEIPT_WORDS = re.compile(r"\b(receiv|deliver|arriv|resolved)", re.IGNORECASE)
 
 
 def plan_personalised_row(p: Plan, st: SheetState, row: int, o: Order, today: dt.date,
@@ -839,10 +919,23 @@ def plan_personalised_row(p: Plan, st: SheetState, row: int, o: Order, today: dt
     if on_time:
         why = (f"dispatched {short_date(o.dispatched)}, due {short_date(o.due)}" if o.dispatched
                else f"not dispatched yet, not due until {short_date(o.due)}")
+        if o.reviewed:
+            why += f"; evidence: {o.reviewed}"
         if kept_for:
             p.reviews.append(f"row {row} #{num}: {why}{chain}; kept because {', '.join(kept_for)}")
         else:
             p.removes.append((row, num, why + chain))
+        return
+    # Not proven on time. Before writing it as late/open, check the evidence.
+    ctx = str(r[L.context_col]).strip() if L.context_col is not None else ""
+    if o.unconfirmed:
+        p.flags.append(f"row {row} #{num}{chain}: due {short_date(o.due)}; the only sign it is still outstanding "
+                       "is a missing carrier scan. Check the customer conversation for receipt and record the "
+                       "result in reviewed_orders; row left as it is.")
+        return
+    if ctx and RECEIPT_WORDS.search(ctx) and not o.reviewed:
+        p.flags.append(f"row {row} #{num}{chain}: column M mentions receipt/delivery; check it before the row "
+                       "is marked late; row left as it is.")
         return
     # Genuinely late: correct the row.
     def change(col, new, why):
@@ -948,6 +1041,12 @@ def plan_sheet(st: SheetState, orders: dict[int, Order], today: dt.date, persona
             p.notes.append(f"#{num} not added: BTK's register is closed out (BTK stopped dispatching "
                            f"{short_date(_BTK_END)}); it is in the Fault Log.")
             continue
+        if o.unconfirmed:
+            chain = f" [chain {', '.join('#%d' % m for m in o.chain)}]" if o.chain else ""
+            p.flags.append(f"#{num}{chain}: due {short_date(o.due)}; not added as open: the only sign it is "
+                           "outstanding is a missing carrier scan. Check the customer conversation for receipt "
+                           "and record the result in reviewed_orders.")
+            continue
         p.appends.append(o)
     if personal and personal.get("_holidays"):
         # The sheet calendar keeps every date already there and adds any official
@@ -960,6 +1059,10 @@ def plan_sheet(st: SheetState, orders: dict[int, Order], today: dt.date, persona
             # first (which also clears empty-text cells that break WORKDAY), then
             # the holidays are listed in date order.
             p.holiday_adds = [(L.first_data_row + i, h) for i, h in enumerate(want)]
+    if L.order_link and st.links is not None:
+        for num, row in sorted(st.by_order.items(), key=lambda kv: kv[1]):
+            if row not in st.links and order_url(L, num):
+                p.link_adds.append((row, num, order_url(L, num)))
     if L.key == "btk" and st.a2 is not None:
         pat = re.compile(r"(status as at )\d{1,2} [A-Za-z]+ \d{4}", re.IGNORECASE)
         if not pat.search(st.a2):
@@ -1028,11 +1131,18 @@ def build_requests(st: SheetState, plan: Plan, snapshot: dict[int, list[dict]] |
                    "startColumnIndex": 0, "endColumnIndex": width}
             for pt in ("PASTE_FORMAT", "PASTE_DATA_VALIDATION"):
                 fwd.append({"copyPaste": {"source": src, "destination": dest, "pasteType": pt}})
-            # The pasted format carries the row above's Shopify order link in column A;
-            # take it off the new rows so no row links to the wrong order.
-            fwd.append({"repeatCell": {"range": dict(dest, endColumnIndex=1),
-                                       "cell": {"userEnteredFormat": {"textFormat": {}}},
-                                       "fields": "userEnteredFormat.textFormat.link"}})
+            # The pasted format carries the row above's Shopify order link; give each
+            # new row its own verified link (or none), never the copied one.
+            oc = {"startColumnIndex": L.order_col, "endColumnIndex": L.order_col + 1}
+            link_rows = []
+            for o in plan.appends:
+                url = order_url(L, o.number)
+                link_rows.append({"values": [{"userEnteredFormat": {"textFormat": {"link": {"uri": url}}}} if url
+                                             else {}]})
+            fwd.append({"updateCells": {"range": dict(dest, **oc), "rows": link_rows,
+                                        "fields": "userEnteredFormat.textFormat.link"}})
+            back.append({"updateCells": {"range": dict(dest, **oc), "rows": [{"values": [{}]}] * len(link_rows),
+                                         "fields": "userEnteredFormat.textFormat.link"}})
         rows = [{"values": [({"userEnteredValue": v} if v else {}) for v in new_row_cells(L, start + i, o, *_PROMISE)]}
                 for i, o in enumerate(plan.appends)]
         fwd.append({"updateCells": {"range": dest, "rows": rows, "fields": "userEnteredValue"}})
@@ -1060,6 +1170,13 @@ def build_requests(st: SheetState, plan: Plan, snapshot: dict[int, list[dict]] |
         else:
             old = {"userEnteredValue": {"stringValue": str(ch.old)}} if not _blank(ch.old) else {}
             back.append({"updateCells": {"range": rng, "rows": [{"values": [old]}], "fields": "userEnteredValue"}})
+    for row, num, url in plan.link_adds:
+        rng = {"sheetId": sid, "startRowIndex": row - 1, "endRowIndex": row,
+               "startColumnIndex": L.order_col, "endColumnIndex": L.order_col + 1}
+        fwd.append({"updateCells": {"range": rng, "fields": "userEnteredFormat.textFormat.link",
+                                    "rows": [{"values": [{"userEnteredFormat": {"textFormat": {"link": {"uri": url}}}}]}]}})
+        back.append({"updateCells": {"range": rng, "fields": "userEnteredFormat.textFormat.link",
+                                     "rows": [{"values": [{}]}]}})
     if plan.holiday_adds:
         col = {"startColumnIndex": L.holiday_col, "endColumnIndex": L.holiday_col + 1}
         whole = {"sheetId": sid, "startRowIndex": L.first_data_row - 1, "endRowIndex": st.row_count, **col}
@@ -1099,13 +1216,36 @@ def build_requests(st: SheetState, plan: Plan, snapshot: dict[int, list[dict]] |
 _PROMISE = (13, "7-13 business days")   # set from config in cmd_plan
 _BTK_END: dt.date | None = None           # btk_register.dispatch_ended, set in cmd_plan
 _TODAY: dt.date = dt.date.today()
+_ORDER_IDS: dict[int, str] = {}           # order number -> Shopify legacyResourceId (work/order_ids.json)
+
+
+def order_url(L: "Layout", num: int) -> str | None:
+    """The verified Shopify admin link for an order: only from the id Shopify returned
+    for that order name (work/order_ids.json), never guessed."""
+    oid = _ORDER_IDS.get(num)
+    return L.order_link.format(id=oid) if (L.order_link and oid) else None
+
+
+def load_links(grid) -> dict[int, str]:
+    """get_spreadsheet grid data (hyperlink field) of the order-number column ->
+    {sheet row: url} for every cell that carries a link."""
+    out = {}
+    for start, rows in grid_rows(grid):
+        for i, r in enumerate(rows):
+            v = (r.get("values") or [{}])[0] or {}
+            url = v.get("hyperlink") or (((v.get("userEnteredFormat") or {}).get("textFormat") or {})
+                                         .get("link") or {}).get("uri")
+            if url:
+                out[start + i + 1] = url
+    return out
 
 
 def only_standard(plan: Plan) -> Plan:
     """The plan without the personalised-order actions (used while
     personalisation.writes_enabled is false)."""
     return Plan(plan.layout, [o for o in plan.appends if not o.personalised],
-                [c for c in plan.changes if not c.personal], plan.notes)
+                [c for c in plan.changes if not c.personal], plan.notes,
+                link_adds=list(plan.link_adds), flags=list(plan.flags))
 
 
 HOLIDAY_FORMULA_COLS = {"fault_log": "DFGIJ", "btk": "DEGH"}   # formulas that use the holiday range
@@ -1217,6 +1357,13 @@ def describe(plan: Plan, st: SheetState, cutoffs: dict[str, dt.time]) -> list[st
         out.append(f"Rewrite the holiday column {col_letter(L.holiday_col)} (empty {col_letter(L.holiday_col)}"
                    f"{L.first_data_row}:{col_letter(L.holiday_col)}{st.row_count}, then list): "
                    + ", ".join(short_date(h) for _, h in plan.holiday_adds))
+    if plan.link_adds:
+        out.append(f"Add the missing Shopify order link to {len(plan.link_adds)} order-number cell(s) "
+                   f"(column {col_letter(L.order_col)}; existing links are never changed):")
+        out += [f"  row {r} #{n}" for r, n, _ in plan.link_adds]
+    if plan.flags:
+        out.append(f"NEEDS A PERSON ({len(plan.flags)}): not written, evidence needed:")
+        out += [f"  {f}" for f in plan.flags]
     out += [f"  note: {n}" for n in plan.notes]
     return out
 
@@ -1317,6 +1464,9 @@ def _states(cfg) -> tuple[SheetState, SheetState]:
         f = WORK / f"{st.layout.key}_holiday_cells.json"
         if f.exists():
             st.layout = replace(st.layout, bad_holiday_cells=holiday_cell_problems(st.layout, json.loads(f.read_text())))
+        f = WORK / f"{st.layout.key}_links.json"
+        if f.exists():
+            st.links = load_links(json.loads(f.read_text()))
     return out
 
 
@@ -1339,7 +1489,7 @@ def protected_column_changes(L: Layout, before: list[list], after: list[list]) -
         def by_order(vals, first):
             out = {}
             for r in vals[first - 1:]:
-                num = order_number(r[0]) if r else None
+                num = order_number(r[Lb.order_col]) if len(r) > Lb.order_col else None
                 if num is not None:
                     out[num] = str(r[col]) if len(r) > col else ""
             return out
@@ -1384,6 +1534,9 @@ def cmd_plan(cfg, args) -> int:
     _PROMISE = (personal["promise_business_days"], personal["promise_text"])
     end = cfg["btk_register"].get("dispatch_ended")
     _BTK_END, _TODAY = (dt.date.fromisoformat(end) if end else None), today
+    global _ORDER_IDS
+    f = WORK / "order_ids.json"
+    _ORDER_IDS = {int(str(k).lstrip("#")): str(v) for k, v in json.loads(f.read_text()).items()} if f.exists() else {}
     per_sheet = [evaluate_all(raw, st.holidays, today, tz, cfg) for st in states]
     plans = [plan_sheet(st, o, today, personal, personal_holidays(st.holidays, personal))
              for st, o in zip(states, per_sheet)]
@@ -1499,7 +1652,7 @@ def cmd_plan(cfg, args) -> int:
             {"spreadsheetId": st.layout.spreadsheet_id, "requests": back}, ensure_ascii=False, indent=1))
     lines.append("Writes needed: " + (", ".join(
         k for k, p in (("fault_log", to_write[0]), ("btk", to_write[1]))
-        if p.appends or p.changes or p.removes or p.holiday_adds) or "none"))
+        if p.appends or p.changes or p.removes or p.holiday_adds or p.link_adds) or "none"))
     text = "\n".join(lines)
     (WORK / "summary.txt").write_text(text + "\n")
     print(text)
@@ -1507,6 +1660,9 @@ def cmd_plan(cfg, args) -> int:
 
 
 def cmd_verify(cfg, args) -> int:
+    global _ORDER_IDS
+    f = WORK / "order_ids.json"
+    _ORDER_IDS = {int(str(k).lstrip("#")): str(v) for k, v in json.loads(f.read_text()).items()} if f.exists() else {}
     fl, bt = layouts(cfg)
     problems = []
     never = cfg["btk_register"].get("never_mention", [])
@@ -1516,6 +1672,10 @@ def cmd_verify(cfg, args) -> int:
         before_f = f.replace("_after", "")
         if (WORK / before_f).exists():
             problems += protected_column_changes(L, read_values(before_f), after)
+        lb, la = WORK / f"{L.key}_links.json", WORK / f"{L.key}_links_after.json"
+        if lb.exists() and la.exists() and (WORK / before_f).exists():
+            problems += link_problems(L, read_values(before_f), load_links(json.loads(lb.read_text())),
+                                      after, load_links(json.loads(la.read_text())))
         hf = WORK / f"{L.key}_holiday_cells_after.json"
         if hf.exists():
             bad = holiday_cell_problems(live_layout(L, after), json.loads(hf.read_text()))

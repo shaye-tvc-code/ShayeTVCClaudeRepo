@@ -21,7 +21,7 @@
     "promise_business_days": 13,
     "promise_text": "7-13 business days",
     "lookback_days": 60,
-    "writes_enabled": true,
+    "writes_enabled": false,
     "auscraft_tracking_prefixes": [
       "39GK"
     ]
@@ -48,6 +48,18 @@
       "year": 2027
     }
   ],
+  "reviewed_orders": [
+    {
+      "orders": [
+        5796,
+        6051
+      ],
+      "decision": "on_time",
+      "evidence_date": "2026-12-13",
+      "evidence": "Gorgias ticket 218515642, customer message 648050075: customer confirmed receipt of both full sets on 13 Dec 2026 (due 16 Dec); case resolved 13 Dec 2026",
+      "reviewed": "2027-01-02"
+    }
+  ],
   "shutdown": {
     "note": "Warehouses and AusCraft close every year from this day until the first working Monday in January (not counted as business days for any order).",
     "starts": "12-23"
@@ -60,9 +72,11 @@
     "holiday_ref": "FILTER($N${row}:$N,ISNUMBER($N${row}:$N))",
     "date_pattern": "dd mmm yyyy",
     "header_first_cell": "Order number",
+    "date_heading": "Order date",
+    "order_col": 1,
+    "date_col": 0,
+    "order_link": "https://admin.shopify.com/store/pivotpointau/orders/{id}",
     "header_checks": {
-      "0": "Order number",
-      "1": "Order date",
       "3": "Due by",
       "4": "Dispatched",
       "7": "3PL",
