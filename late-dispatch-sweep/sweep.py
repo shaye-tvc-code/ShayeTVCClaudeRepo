@@ -10,6 +10,7 @@ Commands (run from the repo root):
   python3 late-dispatch-sweep/sweep.py should-run          RUN or SKIP (every second day)
   python3 late-dispatch-sweep/sweep.py stale               open sheet rows to look up in Shopify
   python3 late-dispatch-sweep/sweep.py plan                print the plan, write work/*_requests.json
+  python3 late-dispatch-sweep/sweep.py explain 5190 5318   how each order's due date and dispatch were worked out
   python3 late-dispatch-sweep/sweep.py verify              check work/*_after.json read-backs
   python3 late-dispatch-sweep/sweep.py finish --status ok  write logs/YYYY-MM-DD.txt and push it
 
@@ -19,6 +20,10 @@ Input files in late-dispatch-sweep/work/:
   btk.json           get_values result of 'Late dispatch'!A1:L  (BTK Service Register)
   meta.json          {"fault_log": {"row_count": N, "revision_id": "..."},
                       "btk": {"row_count": N, "revision_id": "..."}}
+  fault_log_snapshot.json, btk_snapshot.json
+                     get_spreadsheet grid data (userEnteredValue, userEnteredFormat,
+                     dataValidation) of the rows `plan` asks for, so personalised-row
+                     corrections and removals can be rolled back exactly
 """
 from __future__ import annotations
 
@@ -30,7 +35,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -140,7 +145,7 @@ def hhmm(t: dt.time) -> str:
 def parse_order_line(line: str) -> dict:
     """One order per line, fields separated by ' | ':
 
-      name | createdAt | cancelledAt | tags | purchasingEntity | shippable | fulfilments | assigned | outstanding
+      name | createdAt | cancelledAt | tags | purchasingEntity | shippable | fulfilments | assigned | outstanding | note
 
       name             #5086
       createdAt        2026-11-04T07:27:03Z (UTC, as Shopify returns it)
@@ -148,19 +153,37 @@ def parse_order_line(line: str) -> dict:
       tags             comma-separated, or -
       purchasingEntity Customer or PurchasingCompany (the __typename), or -
       shippable        Y if any line item has requiresShipping true, else N
-      fulfilments      createdAt@status@location;createdAt@status@location... or -
+      fulfilments      createdAt@status@location[@firstScan@kind];... or -
+                       firstScan and kind are required for orders tagged Personalisation
+                       (see ROUTINE_PROMPT.md step 2b):
+                       firstScan  the parcel's first carrier scan at or after the order was
+                                  placed, or - if the carrier hasn't scanned it yet
+                       kind       P if the parcel goes through AusCraft (a "Personalised ..."
+                                  item, or an AusCraft label such as 39GK...), - if a warehouse
+                                  sent it straight to the customer. P parcels count as
+                                  dispatched only at their first scan (a handover is not
+                                  dispatch); - parcels count on their fulfilment date.
       assigned         first fulfillmentOrders assignedLocation name, or -
       outstanding      units still to ship and where, one <units>@<location name> per
                        warehouse that still has unsent items, joined with ';'
                        (e.g. 1@BTK or 2@BTK;1@New3PL), or -
                        Optional: older 8-field lines are read as outstanding = -.
+      note             the order note as a JSON string, when it mentions a replacement
+                       ("replac", "previous order", "moved to"); otherwise -. Optional.
     """
-    p = [x.strip() for x in line.split(" | ")]
-    if len(p) == 8:
+    p = [x.strip() for x in line.split(" | ", 9)]
+    while len(p) < 10 and len(p) >= 8:
         p.append("-")
-    if len(p) != 9:
-        raise SweepError(f"orders.txt line has {len(p)} fields, expected 9: {line!r}")
-    name, created, cancelled, tags, pe, ship, fuls, assigned, outs = p
+    if len(p) != 10:
+        raise SweepError(f"orders.txt line has {len(p)} fields, expected 9 or 10: {line!r}")
+    name, created, cancelled, tags, pe, ship, fuls, assigned, outs, note = p
+    if note != "-":
+        try:
+            note = json.loads(note)
+        except ValueError:
+            raise SweepError(f"note must be a JSON string or - in line {line!r}") from None
+    else:
+        note = None
     out_units, out_locs = 0, []
     if outs != "-":
         for part in outs.split(";"):
@@ -174,10 +197,16 @@ def parse_order_line(line: str) -> dict:
     fl = []
     if fuls != "-":
         for f in fuls.split(";"):
-            parts = f.split("@", 2)
-            if len(parts) != 3:
+            parts = f.split("@")
+            if len(parts) not in (3, 4, 5):
                 raise SweepError(f"Bad fulfilment {f!r} in line {line!r}")
-            fl.append({"createdAt": parts[0], "status": parts[1], "location": parts[2]})
+            if len(parts) == 5 and parts[4] not in ("P", "-"):
+                raise SweepError(f"Parcel kind must be P or - in {f!r} (line {line!r})")
+            fl.append({"createdAt": parts[0], "status": parts[1], "location": parts[2],
+                       "scan_known": len(parts) >= 4,
+                       "scan": parts[3] if len(parts) >= 4 and parts[3] != "-" else None,
+                       # without the kind, assume the parcel went through AusCraft (needs a scan)
+                       "needs_scan": parts[4] == "P" if len(parts) == 5 else True})
     if ship not in ("Y", "N"):
         raise SweepError(f"shippable must be Y or N in line {line!r}")
     return {"name": name, "createdAt": created, "cancelledAt": None if cancelled == "-" else cancelled,
@@ -185,7 +214,7 @@ def parse_order_line(line: str) -> dict:
             "purchasingEntity": None if pe == "-" else pe, "shippable": ship == "Y",
             "fulfillments": fl, "assigned": None if assigned == "-" else assigned,
             "outstanding": out_units, "outstanding_locations": out_locs,
-            "outstanding_location": out_locs[0] if out_locs else None}
+            "outstanding_location": out_locs[0] if out_locs else None, "note": note}
 
 
 def load_orders(path: Path) -> dict[int, dict]:
@@ -210,9 +239,14 @@ class Order:
     excluded: str | None = None
     completed: dt.date | None = None   # last parcel's date, once nothing is left to ship
     outstanding: int = 0               # units still to ship (part-dispatched orders)
-    personalised: bool = False         # weekly monogram batch: due date is the batch Friday
+    personalised: bool = False         # 13-business-day promise; dispatched = carrier scan
     tpls: tuple = ()                   # every 3PL the order is recorded under (tpl joins them)
     split: bool = False                # items still unsent and the order is split or part sent
+    chain: tuple = ()                  # original + replacement orders, evaluated together
+    root: int | None = None            # the original order of the chain
+    basis: str = ""                    # how the dispatch date was decided (for the plan/explain)
+    btk_involved: bool = False         # personalised: BTK held or sent any item
+    btk_done: dt.date | None = None    # personalised: when BTK let go of its last item (handover counts)
 
     @property
     def order_date(self) -> dt.date:
@@ -237,34 +271,87 @@ def map_3pl(location: str | None, mapping: dict[str, str]) -> tuple[str | None, 
     return location, False
 
 
-_WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+GOOD = lambda f: f["status"].upper() not in ("CANCELLED", "ERROR", "FAILURE")  # noqa: E731
 
 
-def personalised_due(placed: dt.datetime, rule: dict, holidays: set[dt.date]) -> dt.date:
-    """Personalised orders go out in a weekly monogram batch. Precision sends
-    the batch to the monogrammer on `batch_weekday` (orders placed before
-    `batch_cutoff` that day make it), and it ships to customers on
-    `ship_weekday` of the same week. Due = that ship day, or the next
-    business day if it's a holiday or weekend."""
-    batch_wd = _WEEKDAYS.index(rule["batch_weekday"].lower())
-    ship_wd = _WEEKDAYS.index(rule["ship_weekday"].lower())
-    cutoff = dt.time.fromisoformat(rule["batch_cutoff"])
-    d = placed.date()
-    ahead = (batch_wd - d.weekday()) % 7
-    batch = d + dt.timedelta(days=ahead)
-    if ahead == 0 and placed.time().replace(second=0, microsecond=0) >= cutoff:
-        batch += dt.timedelta(days=7)
-    due = batch + dt.timedelta(days=(ship_wd - batch_wd) % 7)
-    while not is_business_day(due, holidays):
-        due += dt.timedelta(days=1)
-    return due
+def personalised_completion(raw: dict, tz: ZoneInfo, superseded: bool = False) -> tuple[str, dt.date | None, str]:
+    """Customer dispatch of a personalised order, judged on carrier scans.
+
+    A fulfilment in Shopify is recorded when the parcel's label is made, which for
+    personalised items is the handover to AusCraft, days before AusCraft posts it.
+    So a parcel counts as dispatched to the customer at its first carrier scan.
+    Returns (state, date, basis): state "done" (everything sent and scanned; date =
+    the last parcel's first scan), "open" (items unsent, or a parcel not scanned yet),
+    or "nothing" (no parcel to wait for). `superseded`: the order was replaced, so its
+    own unscanned parcels don't hold up the chain."""
+    if raw.get("cancelledAt"):
+        return "nothing", None, "cancelled"
+    good = [f for f in raw["fulfillments"] if GOOD(f)]
+    name = raw["name"]
+    if raw.get("outstanding", 0) > 0:
+        return "open", None, f"{name}: {raw['outstanding']} item(s) not sent yet"
+    if not good:
+        return "nothing", None, f"{name}: nothing to ship"
+    unknown = [f for f in good if not f.get("scan_known")]
+    if unknown:
+        raise SweepError(f"{name} is personalised but its fulfilments have no firstScan field; "
+                         "use the personalised-order query (step 2b) for this order")
+    # AusCraft parcels count at their first carrier scan; parcels a warehouse sent
+    # straight to the customer count on their fulfilment date, as for standard orders.
+    scans = [to_local(f["scan"] if f.get("needs_scan", True) else f["createdAt"], tz)
+             for f in good if f["scan"] or not f.get("needs_scan", True)]
+    unscanned = [f for f in good if f.get("needs_scan", True) and not f["scan"]]
+    # Shopify sometimes cancels a fulfilment after the parcel was posted and records it
+    # again without tracking. The carrier's scans on the cancelled record are real.
+    moved = [to_local(f["scan"], tz) for f in raw["fulfillments"] if not GOOD(f) and f.get("scan")]
+    if unscanned and moved:
+        scans += [max(moved)] * len(unscanned)
+        unscanned = []
+        name += " (scan taken from a cancelled, re-recorded fulfilment)"
+    if unscanned and not superseded:
+        return "open", None, (f"{name}: {len(unscanned)} parcel(s) labelled {', '.join(short_date(to_local(f['createdAt'], tz).date()) for f in unscanned)} "
+                              "but not scanned by the carrier (handover, not dispatch)")
+    if not scans:
+        return "nothing", None, f"{name}: replaced; its own parcels were never scanned"
+    last = max(scans).date()
+    direct = [f for f in good if not f.get("needs_scan", True)]
+    how = "last parcel dispatched" if direct else "last parcel first scanned"
+    return "done", last, f"{name}: {how} {short_date(last)}"
+
+
+def btk_part(raws: list[dict], tz: ZoneInfo, mapping: dict[str, str]) -> tuple[bool, dt.date | None]:
+    """BTK's own part of a personalised order (or replacement chain): whether BTK held
+    any item, and when it let go of the last one (a handover to AusCraft counts: the
+    BTK Service Register measures BTK, not AusCraft). None while BTK still holds items."""
+    involved, done, holding = False, [], False
+    for raw in raws:
+        if raw.get("cancelledAt"):
+            continue
+        for loc in raw.get("outstanding_locations") or []:
+            if map_3pl(loc, mapping)[0] == "BTK":
+                involved = holding = True
+        for f in raw["fulfillments"]:
+            if GOOD(f) and map_3pl(f["location"], mapping)[0] == "BTK":
+                involved = True
+                done.append(to_local(f["createdAt"], tz).date())
+    return involved, (None if holding or not done else max(done))
+
+
+def is_personalised(raw: dict, personal: dict | None) -> bool:
+    return bool(personal) and personal["tag"].lower() in {t.lower() for t in raw["tags"]}
+
+
+def personal_holidays(holidays: set[dt.date], personal: dict | None) -> set[dt.date]:
+    return set(holidays) | set((personal or {}).get("_holidays", ()))
 
 
 def evaluate(raw: dict, holidays: set[dt.date], today: dt.date, tz: ZoneInfo,
              mapping: dict[str, str], promise_days: int, personal: dict | None = None) -> Order:
     placed = to_local(raw["createdAt"], tz)
-    personalised = bool(personal) and personal["tag"].lower() in {t.lower() for t in raw["tags"]}
-    due = personalised_due(placed, personal, holidays) if personalised \
+    personalised = is_personalised(raw, personal)
+    if personalised:
+        holidays = personal_holidays(holidays, personal)
+    due = workday(placed.date(), personal["promise_business_days"], holidays) if personalised \
         else workday(placed.date(), promise_days, holidays)
     good = sorted((f for f in raw["fulfillments"]
                    if f["status"].upper() not in ("CANCELLED", "ERROR", "FAILURE")),
@@ -289,6 +376,13 @@ def evaluate(raw: dict, holidays: set[dt.date], today: dt.date, tz: ZoneInfo,
         location = ", ".join(holders)
     tpls = tuple(sorted({map_3pl(loc, mapping)[0] for loc in locations}))
     tpl = " + ".join(tpls) or None
+    basis = ""
+    state = None
+    btk_involved, btk_done = False, None
+    if personalised:
+        state, when, basis = personalised_completion(raw, tz)
+        dispatched = completed = when if state == "done" else None
+        btk_involved, btk_done = btk_part([raw], tz, mapping)
     late = dispatched > due if dispatched else today > due
 
     tags = {t.lower() for t in raw["tags"]}
@@ -301,6 +395,8 @@ def evaluate(raw: dict, holidays: set[dt.date], today: dt.date, tz: ZoneInfo,
         excluded = "test tag"
     elif raw["purchasingEntity"] == "PurchasingCompany" or "b2b" in tags:
         excluded = "B2B"
+    elif state == "nothing":
+        excluded = "nothing to ship"
 
     # TODO(precision-sla): Precision's own SLA (orders received by 6:00am are
     # dispatched the same business day) is a second, stricter late test. When
@@ -311,7 +407,106 @@ def evaluate(raw: dict, holidays: set[dt.date], today: dt.date, tz: ZoneInfo,
     c = to_local(raw["cancelledAt"], tz)
     return Order(order_number(raw["name"]), placed, due, dispatched, c.date() if c else None,
                  location, tpl, late, excluded, completed, outstanding if good else 0, personalised,
-                 tpls, split)
+                 tpls, split, (), None, basis, btk_involved, btk_done)
+
+
+# Replacement orders are separate Shopify orders linked by their notes. On the
+# replacement: "Replacement order for 5655", "Replacement ... items for #5796",
+# "Previous order #5318". On the original: "got replacement order #5554",
+# "moved to #6575".
+_NOTE_IS_REPLACEMENT_OF = (re.compile(r"replac\w*[^#\d\n]{0,60}?\bfor\s+(?:order\s+)?#?(\d{4,6})\b", re.I),
+                           re.compile(r"previous order\s*#?(\d{4,6})\b", re.I))
+_NOTE_HAS_REPLACEMENT = (re.compile(r"replacement order\s*#(\d{4,6})\b", re.I),
+                         re.compile(r"#(\d{4,6})\s+replacement order\b", re.I),
+                         re.compile(r"moved to\s*#(\d{4,6})\b", re.I))
+_ORDER_REF = re.compile(r"#(\d{4,6})\b")
+
+
+def note_links(num: int, note: str | None, tags=()) -> list[tuple[int, int]]:
+    """(replacement, original) pairs stated in order `num`'s note. An order tagged
+    REPLACEMENT whose note names another order (e.g. "<customer name> #6334 | ...")
+    is a replacement for the first order it names."""
+    out = []
+    if any(str(t).lower() == "replacement" for t in tags):
+        refs = [int(m) for m in _ORDER_REF.findall(note or "") if int(m) != num]
+        if refs:
+            out.append((num, refs[0]))
+    for pat in _NOTE_IS_REPLACEMENT_OF:
+        out += [(num, int(m)) for m in pat.findall(note or "") if int(m) != num]
+    for pat in _NOTE_HAS_REPLACEMENT:
+        out += [(int(m), num) for m in pat.findall(note or "") if int(m) != num]
+    return out
+
+
+def chains(raw_orders: dict[int, dict]) -> dict[int, int]:
+    """order -> original order of its replacement chain (itself if none)."""
+    parent: dict[int, int] = {}
+    for num, r in raw_orders.items():
+        for child, orig in note_links(num, r.get("note"), r.get("tags", ())):
+            if child != orig:
+                parent.setdefault(child, orig)
+    root = {}
+    for num in set(raw_orders) | set(parent):
+        seen, cur = {num}, num
+        while cur in parent and parent[cur] not in seen:
+            cur = parent[cur]
+            seen.add(cur)
+        root[num] = cur
+    return root
+
+
+def chain_references(raw_orders: dict[int, dict]) -> set[int]:
+    """Order numbers named as originals/replacements in notes but not loaded."""
+    refs = {n for num, r in raw_orders.items()
+            for pair in note_links(num, r.get("note"), r.get("tags", ())) for n in pair}
+    return refs - set(raw_orders)
+
+
+def evaluate_all(raw_orders: dict[int, dict], holidays: set[dt.date], today: dt.date, tz: ZoneInfo,
+                 cfg: dict) -> dict[int, Order]:
+    """Evaluate every order; personalised replacement chains are judged together:
+    the original's purchase date, and dispatched only when every order in the
+    chain has nothing left to send and every parcel has been scanned."""
+    personal = cfg.get("personalisation")
+    if personal and "_holidays" not in personal:
+        personal = personal_cfg(cfg)   # adds the Victorian public holidays from config
+    cfg = dict(cfg, personalisation=personal)
+    mapping, days = cfg["location_to_3pl"], cfg["promise_business_days"]
+    out = {n: evaluate(r, holidays, today, tz, mapping, days, personal) for n, r in raw_orders.items()}
+    roots = chains(raw_orders)
+    groups: dict[int, list[int]] = {}
+    for n in raw_orders:
+        groups.setdefault(roots.get(n, n), []).append(n)
+    for root, members in groups.items():
+        if len(members) < 2 or not any(out[m].personalised for m in members):
+            continue
+        members = sorted(members)
+        placed = min(out[m].placed for m in members)
+        hol = personal_holidays(holidays, personal)
+        due = workday(placed.date(), personal["promise_business_days"], hol)
+        replaced = {orig for num in members
+                    for child, orig in note_links(num, raw_orders[num].get("note"), raw_orders[num].get("tags", ()))
+                    if child in members and orig in members}
+        results = []
+        for m in members:
+            # An order that has a replacement doesn't need its own unscanned
+            # parcels scanned: the replacement is what the customer waits for.
+            results.append((m,) + personalised_completion(raw_orders[m], tz, m in replaced))
+        open_ = [m for m, st, _, _ in results if st == "open"]
+        done = [d for _, st, d, _ in results if st == "done"]
+        dispatched = None if open_ or not done else max(done)
+        late = dispatched > due if dispatched else today > due
+        basis = "; ".join(b for _, _, _, b in results)
+        holder = out[open_[0]] if open_ else out[root] if root in out else out[members[0]]
+        nothing = all(st == "nothing" for _, st, _, _ in results)
+        involved, done_btk = btk_part([raw_orders[m] for m in members], tz, mapping)
+        for m in members:
+            o = out[m]
+            excl = o.excluded if o.excluded not in ("nothing to ship", None) else ("nothing to ship" if nothing else None)
+            out[m] = Order(o.number, placed, due, dispatched, o.cancelled, holder.location, holder.tpl, late,
+                           excl, dispatched, holder.outstanding, True, holder.tpls, holder.split,
+                           tuple(members), root if root in raw_orders else members[0], basis, involved, done_btk)
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -335,6 +530,17 @@ class Layout:
     late_status: str
     date_pattern: str
     tpl_col: int | None = None   # 3PL column we keep current on open split orders (Fault Log H)
+    due_col: int = 3             # "Due by" (Fault Log D / BTK E)
+    late_col: int = 6            # business days late (Fault Log G / BTK H)
+    keep_cols: tuple = ()        # columns people write in: a row with text there is never removed
+    hol_range: str = "$N$2:$N"
+
+
+class Formula(str):
+    """A cell value to write as a formula."""
+
+
+CLEAR = ""   # CellChange.new == CLEAR empties the cell
 
 
 def layouts(cfg: dict) -> tuple[Layout, Layout]:
@@ -343,16 +549,55 @@ def layouts(cfg: dict) -> tuple[Layout, Layout]:
     fl = Layout("fault_log", "Order Fault Log", f["spreadsheet_id"], f["tab"], f["sheet_id"],
                 f["first_data_row"], last_col=11, dispatched_col=4, status_col=10, notes_col=11,
                 holiday_col=13, open_status=fs.get("open", FL_OPEN), late_status=fs.get("late", FL_LATE),
-                date_pattern="ddd d mmm yyyy", tpl_col=7)
+                date_pattern="ddd d mmm yyyy", tpl_col=7, due_col=3, late_col=6,
+                keep_cols=(11, 12), hol_range="$N$2:$N")
     # BTK column J is "BTK comment": never written, so there is no notes column.
     bt = Layout("btk", "BTK Service Register", b["spreadsheet_id"], b["tab"], b["sheet_id"],
                 b["first_data_row"], last_col=9, dispatched_col=5, status_col=8, notes_col=None,
                 holiday_col=11, open_status=bs.get("open", BTK_OPEN), late_status=bs.get("late", BTK_LATE),
-                date_pattern="d mmm yyyy")
+                date_pattern="d mmm yyyy", due_col=4, late_col=7, keep_cols=(9,), hol_range="$L$9:$L")
     return fl, bt
 
 
-def new_row_cells(L: Layout, n: int, o: Order) -> list[dict | None]:
+def personal_due_formula(L: Layout, n: int, days: int) -> str:
+    return f"=WORKDAY(B{n},{days},{L.hol_range})"
+
+
+def personal_due_value(L: Layout, n: int, o: "Order", days: int):
+    """The Due by cell for a personalised row: the 13-business-day formula on the
+    row's own order date, or, for a replacement order's row, the original order's
+    deadline as a fixed date (the clock is not restarted)."""
+    if o.root and o.root != o.number:
+        return o.due
+    return Formula(personal_due_formula(L, n, days))
+
+
+def personal_late_formula(L: Layout, n: int) -> str:
+    due, disp = col_letter(L.due_col), col_letter(L.dispatched_col)
+    return f'=IF({disp}{n}="","",NETWORKDAYS({due}{n}+1,{disp}{n},{L.hol_range}))'
+
+
+def personal_note(o: Order, promise_text: str) -> str:
+    extra = ""
+    others = [m for m in o.chain if m != o.number]
+    if others:
+        extra = " (with " + ", ".join(f"#{m}" for m in others) + ")"
+    why = ""
+    if o.dispatched is None:
+        if "not scanned" in o.basis:
+            why = "; label made but no carrier scan yet (handover is not dispatch)"
+        elif "not sent yet" in o.basis:
+            why = "; items not sent yet"
+    root = f"; original #{o.root}" if o.root and o.root != o.number else ""
+    return f"Personalised: customer promise {promise_text}, due {short_date(o.due)}{extra}{root}{why}"
+
+
+MACHINE_NOTE = re.compile(r"^\s*(Personalised( order)?:|Cancelled in Shopify)", re.I)
+HUMAN_STATUSES = {"raised with 3pl", "customer contacted"}
+
+
+def new_row_cells(L: Layout, n: int, o: Order, promise_days: int = 13,
+                  promise_text: str = "7-13 business days") -> list[dict | None]:
     """userEnteredValue for columns A..last_col of new row n (None = leave blank)."""
     date = {"numberValue": date_to_serial(o.order_date)}
     time = {"numberValue": time_to_fraction(o.placed.time())}
@@ -360,11 +605,10 @@ def new_row_cells(L: Layout, n: int, o: Order) -> list[dict | None]:
     if L.key == "fault_log":
         h = "$N$2:$N"
         if o.personalised:
-            # Weekly monogram batch: Due by is the batch Friday (a date, not
-            # the 2-day formula) and "over promise" counts from that date.
-            due_cell = {"numberValue": date_to_serial(o.due)}
-            over_cell = {"formulaValue": f'=IF(E{n}="","",NETWORKDAYS(D{n}+1,E{n},{h}))'}
-            note = {"stringValue": f"Personalised: weekly monogram batch, due {short_date(o.due)}"}
+            dv = personal_due_value(L, n, o, promise_days)
+            due_cell = {"formulaValue": str(dv)} if isinstance(dv, Formula) else {"numberValue": date_to_serial(dv)}
+            over_cell = {"formulaValue": personal_late_formula(L, n)}
+            note = {"stringValue": personal_note(o, promise_text)}
         else:
             due_cell = {"formulaValue": f"=WORKDAY(B{n},2,{h})"}
             over_cell = {"formulaValue": f'=IF(E{n}="","",F{n}-2)'}
@@ -391,10 +635,14 @@ def new_row_cells(L: Layout, n: int, o: Order) -> list[dict | None]:
         time,                                                                     # C
         {"formulaValue": f"=IF(AND(WORKDAY(B{n}-1,1,{h})=B{n},C{n}<TIME(12,0,0)),"
                          f"B{n},WORKDAY(B{n},1,{h}))"},                           # D
-        {"formulaValue": f"=WORKDAY(B{n},2,{h})"},                                # E
+        ({"formulaValue": str(personal_due_value(L, n, o, promise_days))}
+         if isinstance(personal_due_value(L, n, o, promise_days), Formula)
+         else {"numberValue": date_to_serial(o.due)}) if o.personalised
+        else {"formulaValue": f"=WORKDAY(B{n},2,{h})"},                           # E
         disp,                                                                     # F
         {"formulaValue": f'=IF(F{n}="","",NETWORKDAYS(D{n},F{n},{h})-1)'},        # G
-        {"formulaValue": f'=IF(F{n}="","",NETWORKDAYS(B{n}+1,F{n},{h})-2)'},      # H
+        {"formulaValue": personal_late_formula(L, n) if o.personalised
+         else f'=IF(F{n}="","",NETWORKDAYS(B{n}+1,F{n},{h})-2)'},                 # H
         {"stringValue": L.late_status if o.dispatched else L.open_status},      # I
         None,                                                                     # J BTK comment
     ]
@@ -449,8 +697,9 @@ class CellChange:
     row: int
     col: int
     old: object
-    new: object       # date or str
+    new: object       # date, str, Formula or CLEAR
     why: str
+    personal: bool = False   # part of the personalised-order rules (gated by writes_enabled)
 
 
 @dataclass
@@ -459,6 +708,9 @@ class Plan:
     appends: list[Order] = field(default_factory=list)
     changes: list[CellChange] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    removes: list[tuple[int, int, str]] = field(default_factory=list)   # (row, order, reason)
+    reviews: list[str] = field(default_factory=list)                     # on time but kept (has people's notes)
+    holiday_adds: list[tuple[int, dt.date]] = field(default_factory=list)   # rewrite of the holiday column
 
 
 def _blank(v) -> bool:
@@ -476,13 +728,97 @@ def status_key(s) -> str:
     return _norm_dash(re.sub(r"^\s*\d+\s*[.)]\s*", "", str(s))).casefold()
 
 
-def plan_sheet(st: SheetState, orders: dict[int, Order], today: dt.date) -> Plan:
+def plan_personalised_row(p: Plan, st: SheetState, row: int, o: Order, today: dt.date,
+                          promise_days: int, promise_text: str, hol: set[dt.date]) -> None:
+    """13-business-day rule for a personalised order's existing row: remove it if the
+    order went out in time or isn't overdue yet; otherwise correct its due date,
+    dispatch date, days late, status and (machine) note. Rows people have written
+    on are kept and listed for review instead of removed."""
+    L, r, num = st.layout, st.rows[row], o.number
+    notes_txt = str(r[L.notes_col]).strip() if L.notes_col is not None else ""
+    human_note = bool(notes_txt) and not MACHINE_NOTE.match(notes_txt)
+    status = str(r[L.status_col])
+    human_status = status_key(status) in HUMAN_STATUSES
+    kept_for = [f"{col_letter(c)} has text" for c in L.keep_cols
+                if c != L.notes_col and str(r[c]).strip()]
+    if human_note:
+        kept_for.append(f"{col_letter(L.notes_col)} has a note")
+    if human_status:
+        kept_for.append(f"Status is {status!r}")
+    chain = f" [chain {', '.join('#%d' % m for m in o.chain)}]" if o.chain else ""
+    on_time = (o.dispatched is not None and o.dispatched <= o.due) or (o.dispatched is None and today <= o.due)
+    if on_time:
+        why = (f"dispatched {short_date(o.dispatched)}, due {short_date(o.due)}" if o.dispatched
+               else f"not dispatched yet, not due until {short_date(o.due)}")
+        if kept_for:
+            p.reviews.append(f"row {row} #{num}: {why}{chain}; kept because {', '.join(kept_for)}")
+        else:
+            p.removes.append((row, num, why + chain))
+        return
+    # Genuinely late: correct the row.
+    def change(col, new, why):
+        p.changes.append(CellChange(row, col, r[col], new, f"#{num} {why}", personal=True))
+    try:
+        cur_disp = parse_sheet_date(r[L.dispatched_col])
+    except SweepError:
+        cur_disp = "?"
+    if cur_disp != o.dispatched:
+        if L.key == "btk":
+            change(L.dispatched_col, o.dispatched or CLEAR,
+                   "BTK sent its last item" if o.dispatched else "BTK still holds items")
+        else:
+            change(L.dispatched_col, o.dispatched or CLEAR,
+                   "dispatched to the customer (AusCraft parcels: first carrier scan)" if o.dispatched
+                   else "not dispatched to the customer yet")
+    try:
+        cur_due = parse_sheet_date(r[L.due_col])
+    except SweepError:
+        cur_due = None
+    want_late = str(networkdays(o.due + dt.timedelta(days=1), o.dispatched, hol)) if o.dispatched else ""
+    if cur_due != o.due or cur_disp != o.dispatched or str(r[L.late_col]).strip() != want_late:
+        change(L.due_col, personal_due_value(L, row, o, promise_days), f"due {short_date(o.due)}"
+               + (f" (original #{o.root})" if o.root and o.root != o.number else ""))
+        change(L.late_col, Formula(personal_late_formula(L, row)),
+               f"{want_late or 'n/a'} business days late" if want_late else "days late (blank until dispatched)")
+    want_status = L.late_status if o.dispatched else L.open_status
+    machine_closed = status_key(status) == "closed" and notes_txt and MACHINE_NOTE.match(notes_txt)
+    if not human_status and (status_key(status) != "closed" or machine_closed) \
+            and status_key(status) != status_key(want_status):
+        change(L.status_col, want_status, "status")
+    if L.notes_col is not None and not human_note:
+        want_note = personal_note(o, promise_text)
+        if notes_txt != want_note:
+            change(L.notes_col, want_note, "note")
+
+
+def btk_view(o: Order, today: dt.date) -> Order:
+    """A personalised order as BTK's Service Register sees it: BTK's own part against
+    the same 13-business-day deadline. BTK's part is done when it sent or handed over
+    its last item; whether AusCraft has posted it is tracked in the internal Fault Log."""
+    late = o.btk_done > o.due if o.btk_done else today > o.due
+    return replace(o, dispatched=o.btk_done, completed=o.btk_done, late=late, outstanding=0, split=False,
+                   tpls=("BTK",), tpl="BTK")
+
+
+def plan_sheet(st: SheetState, orders: dict[int, Order], today: dt.date, personal: dict | None = None,
+               hol: set[dt.date] | None = None) -> Plan:
     L, p = st.layout, Plan(st.layout)
+    if L.key == "btk":
+        orders = {n: (btk_view(o, today) if o.personalised and o.btk_involved else o) for n, o in orders.items()}
+    days = (personal or {}).get("promise_business_days", 13)
+    text = (personal or {}).get("promise_text", "7-13 business days")
+    phol = hol if hol is not None else st.holidays
     for num, row in sorted(st.by_order.items(), key=lambda kv: kv[1]):
         o = orders.get(num)
         if o is None:
             continue
         r = st.rows[row]
+        if o.personalised and not o.cancelled:
+            if L.key == "btk" and not o.btk_involved:
+                p.notes.append(f"#{num} (row {row}) is personalised but BTK held none of its items; left unchanged.")
+                continue
+            plan_personalised_row(p, st, row, o, today, days, text, phol)
+            continue
         if o.cancelled:
             if L.notes_col is not None and _blank(r[L.notes_col]):
                 p.changes.append(CellChange(row, L.notes_col, "", f"Cancelled in Shopify {short_date(o.cancelled)}",
@@ -510,9 +846,18 @@ def plan_sheet(st: SheetState, orders: dict[int, Order], today: dt.date) -> Plan
         o = orders[num]
         if num in st.by_order or o.excluded or not o.late:
             continue
-        if L.key == "btk" and "BTK" not in o.tpls:
+        if o.chain and (num != o.root or any(m in st.by_order for m in o.chain)):
+            continue   # a replacement chain gets one row, under the original order
+        if L.key == "btk" and ("BTK" not in o.tpls or (o.personalised and not o.btk_involved)):
             continue
         p.appends.append(o)
+    if personal and personal.get("_holidays"):
+        want = sorted(set(personal["_holidays"]) | st.holidays)
+        if set(want) != st.holidays:
+            # Rewrite the column from the first data row: every cell is emptied
+            # first (which also clears empty-text cells that break WORKDAY), then
+            # the holidays are listed in date order.
+            p.holiday_adds = [(L.first_data_row + i, h) for i, h in enumerate(want)]
     if L.key == "btk" and st.a2 is not None:
         pat = re.compile(r"(status as at )\d{1,2} [A-Za-z]+ \d{4}", re.IGNORECASE)
         if not pat.search(st.a2):
@@ -528,10 +873,42 @@ def col_letter(i: int) -> str:
     return chr(ord("A") + i)
 
 
-def build_requests(st: SheetState, plan: Plan) -> tuple[list[dict], list[dict]]:
-    """(forward, rollback) spreadsheets.batchUpdate requests for one spreadsheet."""
+def load_snapshot(data) -> dict[int, list[dict]]:
+    """get_spreadsheet grid data (as saved by the routine) -> {sheet row: [cells from column A]}."""
+    if isinstance(data, dict) and "content" in data:
+        data = data["content"]
+    rows: dict[int, list[dict]] = {}
+    for sh in (data or {}).get("sheets", []):
+        for block in sh.get("data", []):
+            r0, c0 = block.get("startRow", 0), block.get("startColumn", 0)
+            for i, rd in enumerate(block.get("rowData", [])):
+                cells = rows.setdefault(r0 + i + 1, [])
+                vals = rd.get("values", [])
+                need = c0 + len(vals)
+                cells.extend({} for _ in range(need - len(cells)))
+                for j, v in enumerate(vals):
+                    cells[c0 + j] = v
+    return rows
+
+
+def snapshot_rows_needed(plan: Plan) -> list[int]:
+    return sorted({r for r, _, _ in plan.removes} | {c.row for c in plan.changes if c.personal})
+
+
+def build_requests(st: SheetState, plan: Plan, snapshot: dict[int, list[dict]] | None = None
+                   ) -> tuple[list[dict], list[dict]]:
+    """(forward, rollback) spreadsheets.batchUpdate requests for one spreadsheet.
+    Order: cell changes, new rows, holiday dates, then removals bottom-up. Removal
+    deletes only columns A..(holiday column - 1) and shifts the cells below up, so
+    the holiday column never moves. Rollback reverses all of it exactly, using
+    the snapshot for corrected and removed rows."""
     L, sid = st.layout, st.layout.sheet_id
     width = L.last_col + 1
+    snapshot = snapshot or {}
+    need = snapshot_rows_needed(plan)
+    missing = [r for r in need if r not in snapshot]
+    if missing:
+        raise SweepError(f"{L.label}: snapshot missing for rows {missing}")
     fwd, back = [], []
     if plan.appends:
         start = st.last_data_row + 1
@@ -549,7 +926,7 @@ def build_requests(st: SheetState, plan: Plan) -> tuple[list[dict], list[dict]]:
                    "startColumnIndex": 0, "endColumnIndex": width}
             for pt in ("PASTE_FORMAT", "PASTE_DATA_VALIDATION"):
                 fwd.append({"copyPaste": {"source": src, "destination": dest, "pasteType": pt}})
-        rows = [{"values": [({"userEnteredValue": v} if v else {}) for v in new_row_cells(L, start + i, o)]}
+        rows = [{"values": [({"userEnteredValue": v} if v else {}) for v in new_row_cells(L, start + i, o, *_PROMISE)]}
                 for i, o in enumerate(plan.appends)]
         fwd.append({"updateCells": {"range": dest, "rows": rows, "fields": "userEnteredValue"}})
         back.append({"updateCells": {"range": dest, "rows": [{"values": [{}] * width}] * len(rows),
@@ -561,14 +938,76 @@ def build_requests(st: SheetState, plan: Plan) -> tuple[list[dict], list[dict]]:
             cell = {"userEnteredValue": {"numberValue": date_to_serial(ch.new)},
                     "userEnteredFormat": {"numberFormat": {"type": "DATE", "pattern": L.date_pattern}}}
             fields = "userEnteredValue,userEnteredFormat.numberFormat"
+        elif isinstance(ch.new, Formula):
+            cell, fields = {"userEnteredValue": {"formulaValue": str(ch.new)}}, "userEnteredValue"
+        elif ch.new == CLEAR:
+            cell, fields = {}, "userEnteredValue"
         else:
-            cell = {"userEnteredValue": {"stringValue": ch.new}}
-            fields = "userEnteredValue"
+            cell, fields = {"userEnteredValue": {"stringValue": ch.new}}, "userEnteredValue"
         fwd.append({"updateCells": {"range": rng, "rows": [{"values": [cell]}], "fields": fields}})
-        old = {"userEnteredValue": {"stringValue": str(ch.old)}} if not _blank(ch.old) else {}
-        back.append({"updateCells": {"range": rng, "rows": [{"values": [old]}], "fields": "userEnteredValue"}})
+        if ch.row in snapshot:
+            snap = snapshot[ch.row][ch.col] if ch.col < len(snapshot[ch.row]) else {}
+            old = {k: snap[k] for k in ("userEnteredValue", "userEnteredFormat") if k in snap}
+            back.append({"updateCells": {"range": rng, "rows": [{"values": [old]}],
+                                         "fields": "userEnteredValue,userEnteredFormat.numberFormat"}})
+        else:
+            old = {"userEnteredValue": {"stringValue": str(ch.old)}} if not _blank(ch.old) else {}
+            back.append({"updateCells": {"range": rng, "rows": [{"values": [old]}], "fields": "userEnteredValue"}})
+    if plan.holiday_adds:
+        col = {"startColumnIndex": L.holiday_col, "endColumnIndex": L.holiday_col + 1}
+        whole = {"sheetId": sid, "startRowIndex": L.first_data_row - 1, "endRowIndex": st.row_count, **col}
+        blank = {"updateCells": {"range": whole, "fields": "userEnteredValue",
+                                 "rows": [{"values": [{}]}] * (st.row_count - L.first_data_row + 1)}}
+        def put(row, d):
+            return {"updateCells": {"range": {"sheetId": sid, "startRowIndex": row - 1, "endRowIndex": row, **col},
+                                    "rows": [{"values": [{"userEnteredValue": {"numberValue": date_to_serial(d)},
+                                              "userEnteredFormat": {"numberFormat": {"type": "DATE",
+                                                                                     "pattern": L.date_pattern}}}]}],
+                                    "fields": "userEnteredValue,userEnteredFormat.numberFormat"}}
+        fwd.append(blank)
+        fwd += [put(r, h) for r, h in plan.holiday_adds]
+        old = [(n, parse_sheet_date(rr[L.holiday_col])) for n, rr in sorted(st.rows.items())
+               if str(rr[L.holiday_col]).strip()]
+        back += [put(n, h) for n, h in reversed(old)]   # reversed below: runs after the clear
+        back.append(blank)
     back.reverse()
+    reinserts = []
+    for row, _, _ in sorted(plan.removes, reverse=True):
+        rng = {"sheetId": sid, "startRowIndex": row - 1, "endRowIndex": row,
+               "startColumnIndex": 0, "endColumnIndex": L.holiday_col}
+        fwd.append({"deleteRange": {"range": rng, "shiftDimension": "ROWS"}})
+        cells = (snapshot[row] + [{}] * L.holiday_col)[:L.holiday_col]
+        keep = [{k: c[k] for k in ("userEnteredValue", "userEnteredFormat", "dataValidation") if k in c}
+                for c in cells]
+        reinserts.append({"insertRange": {"range": rng, "shiftDimension": "ROWS"}})
+        reinserts.append({"updateCells": {"range": rng, "rows": [{"values": keep}],
+                                          "fields": "userEnteredValue,userEnteredFormat,dataValidation"}})
+    # Undo removals first (top-down), which puts every other row back where it was.
+    paired = [reinserts[i:i + 2] for i in range(0, len(reinserts), 2)][::-1]
+    back = [req for pair in paired for req in pair] + back
     return fwd, back
+
+
+_PROMISE = (13, "7-13 business days")   # set from config in cmd_plan
+
+
+def only_standard(plan: Plan) -> Plan:
+    """The plan without the personalised-order actions (used while
+    personalisation.writes_enabled is false)."""
+    return Plan(plan.layout, [o for o in plan.appends if not o.personalised],
+                [c for c in plan.changes if not c.personal], plan.notes)
+
+
+HOLIDAY_FORMULA_COLS = {"fault_log": "DFGIJ", "btk": "DEGH"}   # formulas that use the holiday range
+
+
+def problem_cells(problems: list[str]) -> list[tuple[str, str]]:
+    """'Order Fault Log: D2 shows #VALUE!' -> ('D', '#VALUE!'); other problems -> ('', text)."""
+    out = []
+    for x in problems:
+        m = re.search(r": ([A-Z])\d+ shows (#\S+)$", x)
+        out.append((m.group(1), m.group(2)) if m else ("", x))
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -638,7 +1077,7 @@ def describe(plan: Plan, st: SheetState, cutoffs: dict[str, dt.time]) -> list[st
             else:
                 disp = "not dispatched"
             tpl = f" | {o.tpl}" if L.key == "fault_log" else ""
-            tpl += " | personalised (weekly batch)" if o.personalised and L.key == "fault_log" else ""
+            tpl += " | personalised (13 business days)" if o.personalised and L.key == "fault_log" else ""
             status = L.late_status if o.dispatched else L.open_status
             out.append(f"  row {start + i}: #{o.number} | {short_date(o.order_date)} {hhmm(o.placed.time())}"
                        f" | received {short_date(rec)} | due {short_date(o.due)} | {disp}{tpl} | {status}")
@@ -648,7 +1087,7 @@ def describe(plan: Plan, st: SheetState, cutoffs: dict[str, dt.time]) -> list[st
         out.append(f"Change {len(plan.changes)} cell(s):")
         for ch in plan.changes:
             old = "(blank)" if _blank(ch.old) else ch.old
-            new = short_date(ch.new) if isinstance(ch.new, dt.date) else ch.new
+            new = short_date(ch.new) if isinstance(ch.new, dt.date) else "(blank)" if ch.new == CLEAR else ch.new
             if ch.row == 2 and ch.col == 0:
                 m_old = re.search(r"status as at [^.,]*", str(old), re.I)
                 m_new = re.search(r"status as at [^.,]*", str(new), re.I)
@@ -656,6 +1095,18 @@ def describe(plan: Plan, st: SheetState, cutoffs: dict[str, dt.time]) -> list[st
             out.append(f"  {col_letter(ch.col)}{ch.row}: {old} -> {new}   ({ch.why})")
     else:
         out.append("Change: none")
+    if plan.removes:
+        out.append(f"Remove {len(plan.removes)} personalised row(s) (on time under the 13-business-day promise, "
+                   "or not overdue yet):")
+        out += [f"  row {r} #{n}: {why}" for r, n, why in sorted(plan.removes)]
+    if plan.reviews:
+        out.append(f"Keep {len(plan.reviews)} personalised row(s) that are not late but have people's notes "
+                   "(review and close or remove by hand):")
+        out += [f"  {x}" for x in plan.reviews]
+    if plan.holiday_adds:
+        out.append(f"Rewrite the holiday column {col_letter(L.holiday_col)} (empty {col_letter(L.holiday_col)}"
+                   f"{L.first_data_row}:{col_letter(L.holiday_col)}{st.row_count}, then list): "
+                   + ", ".join(short_date(h) for _, h in plan.holiday_adds))
     out += [f"  note: {n}" for n in plan.notes]
     return out
 
@@ -682,6 +1133,40 @@ def read_values(name: str) -> list[list]:
     return data["values"] if isinstance(data, dict) else data
 
 
+def personal_cfg(cfg: dict) -> dict:
+    personal = dict(cfg.get("personalisation") or {})
+    personal.setdefault("promise_business_days", 13)
+    personal.setdefault("promise_text", "7-13 business days")
+    personal["_holidays"] = {dt.date.fromisoformat(d) for d in cfg.get("vic_public_holidays", [])}
+    return personal
+
+
+def cmd_explain(cfg, args) -> int:
+    """How each order's due date and dispatch were decided (personalised rules included)."""
+    tz = ZoneInfo(cfg["timezone"])
+    today = melb_today(cfg, args.today)
+    holidays = set()
+    try:
+        holidays = _states(cfg)[0].holidays
+    except (SweepError, FileNotFoundError):
+        pass
+    c = dict(cfg, personalisation=personal_cfg(cfg))
+    raw = load_orders(WORK / "orders.txt")
+    ev = evaluate_all(raw, holidays, today, tz, c)
+    for n in args.orders:
+        o = ev.get(int(str(n).lstrip("#")))
+        if o is None:
+            print(f"#{n}: not in orders.txt")
+            continue
+        verdict = "LATE" if o.late else ("on time" if o.dispatched else "not due yet")
+        chain = f" (original #{o.root}; chain {', '.join('#%d' % m for m in o.chain)})" if o.chain else ""
+        kind = "personalised" if o.personalised else "standard"
+        disp = f"dispatched {o.dispatched:%a %d %b %Y}" if o.dispatched else "not dispatched"
+        print(f"#{o.number}: placed {o.placed:%a %d %b %Y %H:%M}{chain} | {kind} | due {o.due:%a %d %b %Y} | {disp}")
+        print(f"    {verdict}; {o.basis or 'first Shopify fulfilment'}")
+    return 0
+
+
 def cmd_should_run(cfg, args) -> int:
     today = melb_today(cfg, args.today)
     sc = cfg["schedule"]
@@ -704,6 +1189,7 @@ def cmd_stale(cfg, args) -> int:
         for num, row in st.by_order.items():
             if _blank(st.rows[row][st.layout.dispatched_col]) and num not in orders:
                 missing.add(num)
+    missing |= chain_references(orders)   # originals/replacements named in order notes
     if missing:
         print(" OR ".join(f"name:#{n}" for n in sorted(missing)))
     else:
@@ -715,20 +1201,37 @@ def cmd_plan(cfg, args) -> int:
     tz = ZoneInfo(cfg["timezone"])
     today = melb_today(cfg, args.today)
     states = _states(cfg)
-    pre = []
     never = cfg["btk_register"].get("never_mention", [])
-    for st, f in zip(states, ("fault_log.json", "btk.json")):
-        pre += sheet_problems(st.layout, read_values(f), never)
-    if pre:
-        raise SweepError("The sheets already show problems, so nothing will be written:\n  " + "\n  ".join(pre))
+    pre = {st.layout.key: sheet_problems(st.layout, read_values(f), never)
+           for st, f in zip(states, ("fault_log.json", "btk.json"))}
 
     raw = load_orders(WORK / "orders.txt")
     mapping = cfg["location_to_3pl"]
     cutoffs = {k: dt.time.fromisoformat(v) for k, v in cfg["cutoffs"].items()}
-    per_sheet = [{n: evaluate(r, st.holidays, today, tz, mapping, cfg["promise_business_days"],
-                           cfg.get("personalisation"))
-                  for n, r in raw.items()} for st in states]
-    plans = [plan_sheet(st, o, today) for st, o in zip(states, per_sheet)]
+    personal = personal_cfg(cfg)
+    global _PROMISE
+    _PROMISE = (personal["promise_business_days"], personal["promise_text"])
+    per_sheet = [evaluate_all(raw, st.holidays, today, tz, cfg) for st in states]
+    plans = [plan_sheet(st, o, today, personal, personal_holidays(st.holidays, personal))
+             for st, o in zip(states, per_sheet)]
+    enabled = bool(personal.get("writes_enabled"))
+    warnings = []
+    for st, p in zip(states, plans):
+        probs = pre[st.layout.key]
+        if not probs:
+            continue
+        cells = problem_cells(probs)
+        fixable = (enabled and p.holiday_adds and
+                   all(c in HOLIDAY_FORMULA_COLS[st.layout.key] and v == "#VALUE!" for c, v in cells))
+        msg = (f"{st.layout.label} shows {len(probs)} error cell(s) ("
+               + ", ".join(sorted({f'{c} {v}' if c else v for c, v in cells})) + ")")
+        if fixable:
+            warnings.append(msg + ": formulas that use the holiday column; the holiday-column rewrite below "
+                            "should clear them (checked after writing, rolled back if not).")
+        elif args.dry_run:
+            warnings.append(msg + ". A live run would stop here and write nothing.")
+        else:
+            raise SweepError("The sheets already show problems, so nothing will be written:\n  " + "\n  ".join(probs))
 
     ev = per_sheet[0]
     window_start = today - dt.timedelta(days=cfg["lookback_days"] + 1)
@@ -748,11 +1251,16 @@ def cmd_plan(cfg, args) -> int:
                        for loc in o.location.split(",") if not map_3pl(loc.strip(), mapping)[1]})
     fmt = lambda d: ", ".join(f"{k} {v}" for k, v in sorted(d.items())) or "none"  # noqa: E731
 
-    lines = [f"Late dispatch sweep, {today:%a %d %b %Y} (Melbourne), mode: {cfg['mode']}"]
+    lines = [f"Late dispatch sweep, {today:%a %d %b %Y} (Melbourne), mode: {cfg['mode']}",
+             "Personalised orders: " + personal["promise_text"] + f" promise, due {personal['promise_business_days']} "
+             "business days after the original order; dispatched = every parcel's first carrier scan. "
+             + ("Writes ENABLED." if enabled else "Writes OFF (personalisation.writes_enabled is false): "
+                "personalised changes below are shown but NOT written.")]
     if states[0].holidays != states[1].holidays:
         lines.append("WARNING: the two sheets list different holidays; each sheet uses its own.")
     if not any(h >= today for h in states[0].holidays | states[1].holidays):
         lines.append("WARNING: no public holidays on or after today are listed in the sheets.")
+    lines += [f"WARNING: {w}" for w in warnings]
     lines += [
         f"Orders checked: {len(in_window)} placed in the last {cfg['lookback_days']} days"
         + (f" (+{len(ev) - len(in_window)} older orders looked up for open rows)" if len(ev) > len(in_window) else ""),
@@ -761,6 +1269,8 @@ def cmd_plan(cfg, args) -> int:
         f"New late orders by 3PL: {fmt(new_by)}",
         f"New rows: Fault Log {len(plans[0].appends)}, BTK {len(plans[1].appends)}",
         f"Cells to update: Fault Log {len(plans[0].changes)}, BTK {len(plans[1].changes)}",
+        f"Personalised rows to remove: Fault Log {len(plans[0].removes)}, BTK {len(plans[1].removes)}; "
+        f"kept for review: Fault Log {len(plans[0].reviews)}, BTK {len(plans[1].reviews)}",
         f"Unmapped locations: {', '.join(unmapped) or 'none'}",
         "",
     ]
@@ -769,8 +1279,32 @@ def cmd_plan(cfg, args) -> int:
 
     WORK.mkdir(exist_ok=True)
     meta = json.loads((WORK / "meta.json").read_text()) if (WORK / "meta.json").exists() else {}
-    for st, p, key in zip(states, plans, ("fault_log", "btk")):
-        fwd, back = build_requests(st, p)
+    to_write = [p if enabled else only_standard(p) for p in plans]
+    if args.dry_run:
+        lines.append("DRY RUN (--dry-run): no request files written.")
+        text = "\n".join(lines)
+        (WORK / "summary.txt").write_text(text + "\n")
+        print(text)
+        return 0
+    snaps, wanted = [], {}
+    for st, p, key in zip(states, to_write, ("fault_log", "btk")):
+        rows = snapshot_rows_needed(p)
+        path = WORK / f"{key}_snapshot.json"
+        snap = load_snapshot(json.loads(path.read_text())) if path.exists() else {}
+        last = col_letter(st.layout.holiday_col - 1)
+        if [r for r in rows if r not in snap]:
+            wanted[key] = [f"'{st.layout.tab}'!A{r}:{last}{r}" for r in rows]
+        snaps.append(snap)
+    if wanted:
+        (WORK / "snapshot_ranges.json").write_text(json.dumps(wanted, indent=1))
+        lines.append("SNAPSHOT NEEDED: save the grid data of these rows, then run plan again: "
+                     + json.dumps(wanted))
+        text = "\n".join(lines)
+        (WORK / "summary.txt").write_text(text + "\n")
+        print(text)
+        return 3
+    for st, p, key, snap in zip(states, to_write, ("fault_log", "btk"), snaps):
+        fwd, back = build_requests(st, p, snap)
         if key == "btk":
             bad = check_never_mention("BTK Service Register writes", fwd, never)
             if bad:
@@ -783,7 +1317,8 @@ def cmd_plan(cfg, args) -> int:
         (WORK / f"{key}_rollback.json").write_text(json.dumps(
             {"spreadsheetId": st.layout.spreadsheet_id, "requests": back}, ensure_ascii=False, indent=1))
     lines.append("Writes needed: " + (", ".join(
-        k for k, p in (("fault_log", plans[0]), ("btk", plans[1])) if p.appends or p.changes) or "none"))
+        k for k, p in (("fault_log", to_write[0]), ("btk", to_write[1]))
+        if p.appends or p.changes or p.removes or p.holiday_adds) or "none"))
     text = "\n".join(lines)
     (WORK / "summary.txt").write_text(text + "\n")
     print(text)
@@ -862,16 +1397,18 @@ def push_log(branch: str, name: str, entry: str) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["should-run", "stale", "plan", "verify", "finish"])
+    ap.add_argument("command", choices=["should-run", "stale", "plan", "verify", "finish", "explain"])
+    ap.add_argument("orders", nargs="*", help="explain: order numbers")
     ap.add_argument("--today", help="override today's Melbourne date (YYYY-MM-DD)")
     ap.add_argument("--status", default="ok", help="finish: ok, dry-run or failed")
     ap.add_argument("--note", default="", help="finish: error text to record")
     ap.add_argument("--push", action="store_true", help="finish: push the log to the logs branch")
+    ap.add_argument("--dry-run", action="store_true", help="plan: show everything, write no request files")
     args = ap.parse_args(argv)
     cfg = load_cfg()
     try:
         return {"should-run": cmd_should_run, "stale": cmd_stale, "plan": cmd_plan,
-                "verify": cmd_verify, "finish": cmd_finish}[args.command](cfg, args)
+                "verify": cmd_verify, "finish": cmd_finish, "explain": cmd_explain}[args.command](cfg, args)
     except SweepError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
