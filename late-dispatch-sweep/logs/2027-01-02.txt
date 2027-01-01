@@ -67,3 +67,42 @@ Writes needed: fault_log, btk
 Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows.
 Errors: none
 
+=== Run at 2027-01-02 10:56 Melbourne: OK ===
+Late dispatch sweep, Sat 02 Jan 2027 (Melbourne), mode: live
+Personalised orders: 7-13 business days promise, due 13 business days after the original order; dispatched = every parcel's first carrier scan. Writes ENABLED.
+WARNING: the two sheets list different holidays; each sheet uses its own.
+FLAG: Friday before the AFL Grand Final (2027) is not yet confirmed on the official Victorian list; it is NOT counted as a holiday and not written to the sheets. Add the date to vic_public_holidays once it is announced.
+Orders checked: 932 placed in the last 30 days (+102 older orders looked up for open rows)
+Excluded: cancelled 14, no shippable items 2
+Late orders in the window by 3PL: BTK 6, Precision 46
+New late orders by 3PL: none
+New rows: Fault Log 0, BTK 0
+Cells to update: Fault Log 0, BTK 0
+Personalised rows to remove: Fault Log 0, BTK 0; kept for review: Fault Log 1, BTK 0
+Unmapped locations: none
+
+== Order Fault Log / Late dispatch ==
+Add: none
+Change: none
+Keep 1 personalised row(s) that are not late but have people's notes (review and close or remove by hand):
+  row 201 #6195: not dispatched yet, not due until 7 Jan 2027; kept because M has text, L has a note
+Add the missing Shopify order link to 2 order-number cell(s) (column B; existing links are never changed):
+  row 259 #5318
+  row 260 #5532
+NEEDS A PERSON (1): not written, evidence needed:
+  row 260 #5532: due 9 Dec 2026; the only sign it is still outstanding is a missing carrier scan. Check the customer conversation for receipt and record the result in reviewed_orders; row left as it is.
+  note: #6684 (row 252): BTK no longer dispatches (from 2 Jan 2027): item(s) still assigned to BTK; move to Precision in Shopify.
+
+== BTK Service Register / Late dispatch ==
+Add: none
+Change: none
+  note: #6350 (row 89) was cancelled in Shopify on 19 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6356 (row 90) was cancelled in Shopify on 18 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6411 (row 94) was cancelled in Shopify on 18 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6494 (row 99) is personalised but BTK held none of its items; left unchanged.
+  note: #4663 not added: BTK's register is closed out (BTK stopped dispatching 2 Jan 2027); it is in the Fault Log.
+
+Writes needed: fault_log
+Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows.
+Errors: A/B layout + evidence rules approved; Fault Log: verified Shopify links added to B259 (#5318) and B260 (#5532); BTK no writes; #5532 needs evidence (only a missing scan; Gorgias not accessible); B1/D1 stamped 02 Jan 2027 10:55:56 AEDT +1100 / Claude
+
