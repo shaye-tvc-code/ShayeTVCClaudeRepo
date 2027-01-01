@@ -1,0 +1,69 @@
+=== Run at 2027-01-02 10:23 Melbourne: OK ===
+Late dispatch sweep, Sat 02 Jan 2027 (Melbourne), mode: live
+Personalised orders: 7-13 business days promise, due 13 business days after the original order; dispatched = every parcel's first carrier scan. Writes ENABLED.
+WARNING: the two sheets list different holidays; each sheet uses its own.
+FLAG: Friday before the AFL Grand Final (2027) is not yet confirmed on the official Victorian list; it is NOT counted as a holiday and not written to the sheets. Add the date to vic_public_holidays once it is announced.
+Orders checked: 932 placed in the last 30 days (+102 older orders looked up for open rows)
+Excluded: cancelled 14, no shippable items 2
+Late orders in the window by 3PL: BTK 6, Precision 46
+New late orders by 3PL: Precision 3
+New rows: Fault Log 3, BTK 0
+Cells to update: Fault Log 13, BTK 14
+Personalised rows to remove: Fault Log 0, BTK 2; kept for review: Fault Log 1, BTK 0
+Unmapped locations: none
+
+== Order Fault Log / Late dispatch ==
+Add 3 row(s) from row 259:
+  row 259: #5318 | 17 Nov 2026 00:04 | received 17 Nov 2026 | due 4 Dec 2026 | dispatched 18 Dec 2026 (+21 bd late, 23 bd after cut-off) | Precision | personalised (13 business days) | 4. Dispatched late
+  row 260: #5532 | 22 Nov 2026 19:44 | received 23 Nov 2026 | due 9 Dec 2026 | not dispatched | Precision | personalised (13 business days) | 1. Open – overdue
+  row 261: #5796 | 28 Nov 2026 14:30 | received 30 Nov 2026 | due 16 Dec 2026 | not dispatched | Precision | personalised (13 business days) | 1. Open – overdue
+Change 13 cell(s):
+  L190: (blank) -> Cancelled in Shopify 27 Dec 2026   (#6139 cancelled)
+  E218: (blank) -> 29 Dec 2026   (#6345 now fulfilled)
+  K218: 1. Open – overdue -> 4. Dispatched late   (#6345 now dispatched)
+  E231: (blank) -> 29 Dec 2026   (#6413 now fulfilled)
+  K231: 1. Open – overdue -> 4. Dispatched late   (#6413 now dispatched)
+  E232: (blank) -> 29 Dec 2026   (#6414 now fulfilled)
+  K232: 1. Open – overdue -> 4. Dispatched late   (#6414 now dispatched)
+  E233: (blank) -> 29 Dec 2026   (#6418 now fulfilled)
+  K233: 1. Open – overdue -> 4. Dispatched late   (#6418 now dispatched)
+  E234: (blank) -> 29 Dec 2026   (#6427 now fulfilled)
+  K234: 1. Open – overdue -> 4. Dispatched late   (#6427 now dispatched)
+  L252: (blank) -> BTK no longer dispatches (from 2 Jan 2027): item(s) still assigned to BTK; move to Precision in Shopify   (#6684 still assigned to BTK)
+  E255: (blank) -> 9 Nov 2026   (#4663 now fulfilled)
+Keep 1 personalised row(s) that are not late but have people's notes (review and close or remove by hand):
+  row 201 #6195: not dispatched yet, not due until 7 Jan 2027; kept because M has text, L has a note
+Rewrite the holiday column N (empty N3:N454, then list): 1 Jan 2026, 26 Jan 2026, 9 Mar 2026, 3 Apr 2026, 4 Apr 2026, 5 Apr 2026, 6 Apr 2026, 25 Apr 2026, 8 Jun 2026, 25 Sep 2026, 3 Nov 2026, 25 Dec 2026, 26 Dec 2026, 28 Dec 2026, 1 Jan 2027, 26 Jan 2027, 8 Mar 2027, 26 Mar 2027, 27 Mar 2027, 28 Mar 2027, 29 Mar 2027, 25 Apr 2027, 14 Jun 2027, 2 Nov 2027, 25 Dec 2027, 26 Dec 2027, 27 Dec 2027, 28 Dec 2027, 3 Jan 2028, 26 Jan 2028
+  note: #6684 (row 252): BTK no longer dispatches (from 2 Jan 2027): item(s) still assigned to BTK; move to Precision in Shopify.
+
+== BTK Service Register / Late dispatch ==
+Add: none
+Change 14 cell(s):
+  F85: 7 Dec 2026 -> 18 Dec 2026   (#5989 BTK sent its last item)
+  E85: 3 Dec 2026 -> 4 Dec 2026   (#5989 due 4 Dec 2026 (original #5318))
+  H85: 2 -> =IF(F85="","",NETWORKDAYS(E85+1,F85,$L$9:$L))   (#5989 10 business days late)
+  F93: (blank) -> 29 Dec 2026   (#6345 now fulfilled)
+  I93: Not yet dispatched -> Dispatched late   (#6345 now dispatched)
+  F95: (blank) -> 29 Dec 2026   (#6413 now fulfilled)
+  I95: Not yet dispatched -> Dispatched late   (#6413 now dispatched)
+  F96: (blank) -> 29 Dec 2026   (#6414 now fulfilled)
+  I96: Not yet dispatched -> Dispatched late   (#6414 now dispatched)
+  F97: (blank) -> 29 Dec 2026   (#6418 now fulfilled)
+  I97: Not yet dispatched -> Dispatched late   (#6418 now dispatched)
+  F98: (blank) -> 29 Dec 2026   (#6427 now fulfilled)
+  I98: Not yet dispatched -> Dispatched late   (#6427 now dispatched)
+  A2: status as at 25 December 2026 -> status as at 2 January 2027   (status date)
+Remove 2 personalised row(s) (on time under the 13-business-day promise, or not overdue yet):
+  row 99 #6446: dispatched 22 Dec 2026, due 7 Jan 2027 [chain #6218, #6446]
+  row 100 #6447: dispatched 22 Dec 2026, due 8 Jan 2027 [chain #6235, #6447]
+Rewrite the holiday column L (empty L9:L500, then list): 3 Nov 2026, 25 Dec 2026, 28 Dec 2026, 1 Jan 2027, 26 Jan 2027, 8 Mar 2027, 26 Mar 2027, 29 Mar 2027, 14 Jun 2027, 2 Nov 2027, 27 Dec 2027, 28 Dec 2027, 3 Jan 2028, 26 Jan 2028
+  note: #6350 (row 89) was cancelled in Shopify on 19 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6356 (row 90) was cancelled in Shopify on 18 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6411 (row 94) was cancelled in Shopify on 18 Dec 2026; left unchanged (this tab has no notes column we may write).
+  note: #6494 (row 101) is personalised but BTK held none of its items; left unchanged.
+  note: #4663 not added: BTK's register is closed out (BTK stopped dispatching 2 Jan 2027); it is in the Fault Log.
+
+Writes needed: fault_log, btk
+Verification: no #REF!/#VALUE!/#NAME?/#N/A; BTK B4:B6 match the rows.
+Errors: none
+
