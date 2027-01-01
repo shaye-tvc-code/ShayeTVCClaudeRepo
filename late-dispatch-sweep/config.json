@@ -21,7 +21,7 @@
     "promise_business_days": 13,
     "promise_text": "7-13 business days",
     "lookback_days": 60,
-    "writes_enabled": false,
+    "writes_enabled": true,
     "auscraft_tracking_prefixes": [
       "39GK"
     ]

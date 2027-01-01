@@ -398,7 +398,7 @@ L5190 = pline("#5190", "2026-11-13T10:52:03Z", "2026-11-19T05:48:27Z@SUCCESS@New
 def test_personalised_config():
     c = CFG["personalisation"]
     assert c["tag"] == "Personalisation" and c["promise_business_days"] == 13
-    assert c["writes_enabled"] is False                       # off until the A/B layout + evidence dry run is approved
+    assert c["writes_enabled"] is True                        # approved 2 Jan 2027 after the A/B + evidence dry run
     assert "2027-10-01" not in CFG["vic_public_holidays"]     # AFL Grand Final Friday 2027: not confirmed
     assert any(u["year"] == 2027 for u in CFG["unconfirmed_holidays"])
     assert {"2026-12-25", "2026-12-28", "2027-01-01", "2027-01-26"} <= set(CFG["vic_public_holidays"])
