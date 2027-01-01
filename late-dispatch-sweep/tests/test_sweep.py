@@ -362,73 +362,244 @@ def test_new_fault_log_rows_use_dropdown_values():
     assert s.new_row_cells(BT, 70, o[5301])[8] == {"stringValue": "Not yet dispatched"}
 
 
-# ---- personalised orders: weekly monogram batch ------------------------------
-# Precision sends the batch to the monogrammer on Wednesday (orders placed before
-# 6:00am Wednesday make it) and it ships to customers on the Friday of that week.
+# ---- personalised orders: 13 business days; dispatch = first carrier scan -----
+# Customer promise 7-13 business days from the original order date. Shopify marks a
+# personalised order fulfilled when its label is made (the handover to AusCraft),
+# days before the carrier first scans the parcel, so a parcel counts as dispatched
+# at its first carrier scan. Real examples from Shopify:
+#   #5190 placed Fri 13 Nov, "fulfilled" 19 Nov, first Australia Post scan 29 Nov (UTC).
 
-PERS = CFG["personalisation"]
+PERS = s.personal_cfg(CFG)
+XMAS = {D(2026, 11, 3), D(2026, 12, 25), D(2026, 12, 28), D(2027, 1, 1)}
+CFGP = dict(CFG, personalisation=PERS)
 
 
-def pev(ln, today=D(2026, 11, 21), hol=HOL):
+def pline(name, created, fuls="-", tags="Personalisation", assigned="New3PL", outs="-", note="-"):
+    return f"{name} | {created} | - | {tags} | Customer | Y | {fuls} | {assigned} | {outs} | {note}"
+
+
+def pev(ln, today=D(2026, 12, 5), hol=HOL):
     return s.evaluate(s.parse_order_line(ln), hol, today, TZ, MAP, 2, PERS)
 
 
+def evall(*lines, today=D(2026, 12, 5), hol=XMAS):
+    raw = {s.order_number(l.split(" | ")[0]): s.parse_order_line(l) for l in lines}
+    return s.evaluate_all(raw, hol, today, TZ, CFGP)
+
+
+L5190 = pline("#5190", "2026-11-13T10:52:03Z", "2026-11-19T05:48:27Z@SUCCESS@New3PL@2026-11-29T21:14:19Z")
+
+
 def test_personalised_config():
-    assert PERS == {"tag": "Personalisation", "batch_weekday": "Wednesday",
-                    "batch_cutoff": "06:00", "ship_weekday": "Friday"}
+    c = CFG["personalisation"]
+    assert c["tag"] == "Personalisation" and c["promise_business_days"] == 13
+    assert c["writes_enabled"] is False                       # dry run until approved
+    assert {"2026-12-25", "2026-12-28", "2027-01-01", "2027-01-26"} <= set(CFG["vic_public_holidays"])
+    assert "AusCraft" in CFG["btk_register"]["never_mention"]
 
 
-def test_personalised_due_dates_from_last_weeks_batch():
-    due = lambda y, m, d, hh, mm, hol=HOL: s.personalised_due(dt.datetime(y, m, d, hh, mm), PERS, hol)  # noqa: E731
-    assert due(2026, 11, 13, 21, 52) == D(2026, 11, 20)   # #5190 Fri 13 Nov -> batch Wed 18 -> Fri 20
-    assert due(2026, 11, 17, 22, 49) == D(2026, 11, 20)   # #5352 Tue 17 Nov 10:49pm -> same batch
-    assert due(2026, 11, 18, 5, 59) == D(2026, 11, 20)    # Wed before 6:00am -> this week's batch
-    assert due(2026, 11, 18, 6, 0) == D(2026, 11, 27)     # Wed from 6:00am -> next week's batch
-    assert due(2026, 11, 18, 16, 24) == D(2026, 11, 27)   # #5378 Wed 4:24pm
-    assert due(2026, 11, 19, 9, 0) == D(2026, 11, 27)     # Thu
-    xmas = {D(2026, 12, 25), D(2026, 12, 28)}             # Christmas Fri, Boxing Day observed Mon
-    assert due(2026, 12, 21, 9, 0, xmas) == D(2026, 12, 29)
+def test_due_is_13_business_days_from_order_date():
+    o = pev(L5190)
+    assert o.personalised and o.due == D(2026, 12, 2)         # Fri 13 Nov + 13 business days
 
 
-def test_personalised_order_shipped_in_batch_is_not_late():
-    # #5190: placed Fri 13 Nov, fulfilled Thu 19 Nov (Precision's batch record)
-    o = pev(line("#5190", "2026-11-13T10:52:03Z", "2026-11-19T05:48:27Z", loc="New3PL",
-                 assigned="New3PL", tags="Personalisation"))
-    assert o.personalised and o.due == D(2026, 11, 20) and not o.late
-    # Without the tag the same order would be late under the 2-day promise
-    plain = pev(line("#5190", "2026-11-13T10:52:03Z", "2026-11-19T05:48:27Z", loc="New3PL", assigned="New3PL"))
-    assert not plain.personalised and plain.late
+def test_christmas_holidays_push_the_deadline():
+    placed = "2026-12-10T22:00:00Z"                           # Fri 11 Dec, 9am Melbourne
+    with_hols = pev(pline("#6300", placed), hol=HOL)          # config adds Christmas and the close-down
+    assert with_hols.due == D(2027, 1, 11)                    # 14-22 Dec = 7 days; closed 23 Dec-3 Jan; 4-11 Jan
+    assert s.workday(D(2026, 12, 11), 13, HOL) == D(2026, 12, 30)   # what the sheet alone would say
 
 
-def test_personalised_missed_batch_is_late_and_logged():
-    ln = line("#5378", "2026-11-18T05:24:54Z", loc="New3PL", assigned="New3PL", tags="Loyalty,personalisation")
-    assert not pev(ln, today=D(2026, 11, 27)).late        # due Fri 27 Nov
-    o = pev(ln, today=D(2026, 11, 28))
-    assert o.personalised and o.late and o.tpl == "Precision"
+def test_on_time_uses_first_carrier_scan_not_handover():
+    o = pev(L5190)
+    assert o.dispatched == D(2026, 11, 30) and not o.late     # 29 Nov 21:14 UTC = 30 Nov Melbourne
+    assert "first scanned" in o.basis
+
+
+def test_handover_without_scan_is_not_dispatch():
+    ln = pline("#5870", "2026-11-29T07:55:00Z", "2026-12-11T03:38:00Z@SUCCESS@New3PL@-")
+    assert not pev(ln, today=D(2026, 12, 16)).late            # placed Sun 29 Nov: due Wed 16 Dec
+    o = pev(ln, today=D(2026, 12, 17))
+    assert o.dispatched is None and o.late and "handover" in o.basis
+
+
+def test_personalised_needs_scan_field():
+    with pytest.raises(s.SweepError):
+        pev(pline("#1", "2026-11-13T10:52:03Z", "2026-11-19T05:48:27Z@SUCCESS@New3PL"))
+
+
+def test_split_personalised_order_waits_for_every_item():
+    bt = "2026-11-15T21:18:45Z@SUCCESS@BTK@2026-11-16T08:57:08Z"
+    part = pev(pline("#5239", "2026-11-14T22:40:04Z", bt, outs="1@New3PL"), today=D(2026, 11, 27))
+    assert part.dispatched is None and "not sent yet" in part.basis
+    both = pev(pline("#5239", "2026-11-14T22:40:04Z",
+                     bt + ";2026-11-19T05:48:48Z@SUCCESS@New3PL@2026-11-25T15:49:40Z"), today=D(2026, 12, 7))
+    assert both.dispatched == D(2026, 11, 26) and not both.late   # due Thu 3 Dec
+
+
+def test_note_links_from_real_notes():
+    assert s.note_links(5989, "Replacement lid for personalisation. Previous order #5318.") == [(5989, 5318)]
+    assert s.note_links(6052, "Replacement order for 5655") == [(6052, 5655)]
+    assert s.note_links(6051, "Replacement personalisation items for #5796") == [(6051, 5796)]
+    assert s.note_links(5396, "Processed at $0, no refund: customer got replacement order #5554.") == [(5554, 5396)]
+    assert s.note_links(5459, "drawer 75814 moved to #6575 ($0, ships from Precision)") == [(6575, 5459)]
+    assert s.note_links(6049, "Personalisation replacement item") == []
+    assert s.note_links(5554, "#5396 fulfilled without perso. Return label issued.") == []
+    assert s.note_links(6218, "Refund applied to #6446 replacement order.") == [(6446, 6218)]
+    assert s.note_links(6656, "A Customer #6334 | MONOGRAM: ABC | BTK to Auscraft", ["Personalisation", "REPLACEMENT"]) \
+        == [(6656, 6334)]
+    assert s.note_links(6656, "A Customer #6334 | MONOGRAM: ABC", ["Personalisation"]) == []
+    assert s.note_links(6937, "Replacement for #6568: 2nd Personalised Taupe box never reached the customer") \
+        == [(6937, 6568)]
+
+
+def test_replacement_keeps_original_date_and_waits_for_replacement():
+    orig = pline("#5318", "2026-11-16T13:04:33Z", "2026-11-19T05:49:14Z@SUCCESS@New3PL@2026-11-25T07:12:59Z")
+    repl = pline("#5989", "2026-11-30T23:22:00Z",
+                 "2026-12-06T23:58:00Z@CANCELLED@BTK@-;2026-12-18T04:50:00Z@SUCCESS@BTK@2026-12-18T07:00:00Z",
+                 assigned="BTK", note='"Replacement lid for personalisation. Previous order #5318."')
+    ev = evall(orig, repl, today=D(2026, 12, 20))
+    for n in (5318, 5989):
+        o = ev[n]
+        assert o.chain == (5318, 5989) and o.root == 5318
+        assert o.order_date == D(2026, 11, 17) and o.due == D(2026, 12, 4)   # clock not restarted
+        assert o.dispatched == D(2026, 12, 18) and o.late
+    alone = evall(repl, today=D(2026, 12, 20))[5989]
+    assert alone.due == D(2026, 12, 18) and not alone.late             # what restarting would wrongly say
+
+
+def test_replaced_order_without_tracking_does_not_block_chain():
+    orig = pline("#5396", "2026-11-18T21:14:38Z", "2026-11-22T23:12:19Z@SUCCESS@New3PL@-",
+                 note='"Processed at $0, no refund: customer got replacement order #5554."')
+    repl = pline("#5554", "2026-11-22T23:05:00Z", "2026-11-25T04:30:00Z@SUCCESS@New3PL@2026-11-30T01:00:00Z")
+    o = evall(orig, repl, today=D(2026, 12, 20))[5396]
+    assert o.chain == (5396, 5554) and o.dispatched == D(2026, 11, 30) and not o.late   # due 8 Dec
+
+
+def test_chain_gets_one_row_under_the_original():
+    orig = pline("#5318", "2026-11-16T13:04:33Z", "2026-11-19T05:49:14Z@SUCCESS@New3PL@2026-11-25T07:12:59Z")
+    repl = pline("#5989", "2026-11-30T23:22:00Z", "2026-12-18T04:50:00Z@SUCCESS@BTK@-", assigned="BTK",
+                 note='"Previous order #5318."')
+    ev = evall(orig, repl, today=D(2026, 12, 20))
     st = s.build_state(FL, fl_values([fl_row(5008, disp="x")]), 498)
-    p = s.plan_sheet(st, {5378: o}, D(2026, 11, 28))
-    assert [a.number for a in p.appends] == [5378]
-    cells = s.new_row_cells(FL, 3, o)
-    assert cells[3] == {"numberValue": s.date_to_serial(D(2026, 11, 27))}            # D: batch Friday
-    assert cells[6] == {"formulaValue": '=IF(E3="","",NETWORKDAYS(D3+1,E3,$N$2:$N))'}  # G: days past it
-    assert cells[11] == {"stringValue": "Personalised: weekly monogram batch, due 27 Nov 2026"}
-    assert cells[10] == {"stringValue": "1. Open – overdue"}
+    p = s.plan_sheet(st, ev, D(2026, 12, 20), PERS, XMAS)
+    assert [a.number for a in p.appends] == [5318]
+    cells = s.new_row_cells(FL, 3, ev[5318])
+    assert cells[3] == {"formulaValue": "=WORKDAY(B3,13,$N$2:$N)"}
+    assert cells[6] == {"formulaValue": '=IF(E3="","",NETWORKDAYS(D3+1,E3,$N$2:$N))'}
+    assert cells[11]["stringValue"].startswith("Personalised: customer promise 7-13 business days, due 4 Dec 2026")
 
 
-def test_non_personalised_rows_unchanged():
-    o = pev(line("#5356", "2026-11-17T20:13:00Z", loc="New3PL", assigned="New3PL"))
-    cells = s.new_row_cells(FL, 3, o)
-    assert cells[3] == {"formulaValue": "=WORKDAY(B3,2,$N$2:$N)"}
-    assert cells[6] == {"formulaValue": '=IF(E3="","",F3-2)'} and cells[11] is None
+def fl_row_m(num, disp="", status="1. Open – overdue", notes="", m=""):
+    return [str(num), "Fri 13 Nov 2026", "9:52 pm", "Fri 20 Nov 2026", disp, "", "", "Precision", "x", "",
+            status, notes, m]
 
 
-def test_open_personalised_row_not_marked_late_when_shipped_in_batch():
-    st = s.build_state(FL, fl_values([fl_row(5378, status="1. Open – overdue")]), 498)
-    o = pev(line("#5378", "2026-11-18T05:24:54Z", "2026-11-26T05:00:00Z", loc="New3PL",
-                 assigned="New3PL", tags="Personalisation"), today=D(2026, 11, 28))
-    p = s.plan_sheet(st, {5378: o}, D(2026, 11, 28))
-    assert [(c.col, c.new) for c in p.changes] == [(FL.dispatched_col, D(2026, 11, 26))]
-    assert any("on time" in n for n in p.notes)
+def test_on_time_personalised_rows_are_removed_unless_people_wrote_on_them():
+    st = s.build_state(FL, fl_values([
+        fl_row_m(5190, "Thu 19 Nov 2026", "5. Closed", "Personalised order: weekly monogram batch (Wed 18 Nov, due Fri 20 Nov), not late"),
+        fl_row_m(5239, "Thu 19 Nov 2026", "5. Closed", "", "Gorgias 01 Dec: customer confirms receipt"),
+        fl_row_m(5203, "Thu 19 Nov 2026", "3. Customer contacted", ""),
+        fl_row_m(5205, "Thu 19 Nov 2026", "4. Dispatched late", "called customer about initials"),
+    ]), 498)
+    lines = [pline(f"#{n}", "2026-11-13T22:00:00Z", "2026-11-19T05:48:00Z@SUCCESS@New3PL@2026-11-27T01:00:00Z")
+             for n in (5190, 5239, 5203, 5205)]
+    p = s.plan_sheet(st, evall(*lines, today=D(2026, 12, 20)), D(2026, 12, 20), PERS, XMAS)
+    assert [(r, n) for r, n, _ in p.removes] == [(2, 5190)]
+    assert len(p.reviews) == 3 and all("kept because" in x for x in p.reviews)
+    assert p.changes == []
+
+
+def test_late_personalised_row_is_corrected():
+    st = s.build_state(FL, fl_values([
+        fl_row_m(5318, "Thu 19 Nov 2026", "5. Closed",
+                 "Personalised order: weekly monogram batch (Wed 18 Nov, due Fri 20 Nov), not late", "Viktor context"),
+        fl_row_m(5870, "Fri 11 Dec 2026", "4. Dispatched late", ""),
+        fl_row_m(5871, "", "3. Customer contacted", "rang customer"),
+    ]), 498)
+    st.rows[2][3] = "Fri 20 Nov 2026"
+    orig = pline("#5318", "2026-11-16T13:04:33Z", "2026-11-19T05:49:14Z@SUCCESS@New3PL@2026-11-25T07:12:59Z")
+    repl = pline("#5989", "2026-11-30T23:22:00Z", "2026-12-18T04:50:00Z@SUCCESS@BTK@2026-12-18T07:00:00Z",
+                 assigned="BTK", note='"Previous order #5318."')
+    handover = pline("#5870", "2026-11-29T07:55:00Z", "2026-12-11T03:38:00Z@SUCCESS@New3PL@-")
+    human = pline("#5871", "2026-11-29T07:55:00Z", "2026-12-11T03:38:00Z@SUCCESS@New3PL@-")
+    p = s.plan_sheet(st, evall(orig, repl, handover, human, today=D(2026, 12, 21)), D(2026, 12, 21), PERS, XMAS)
+    ch = {(c.row, c.col): c.new for c in p.changes}
+    assert all(c.personal for c in p.changes) and not p.removes
+    assert ch[(2, 4)] == D(2026, 12, 18)                                  # E: replacement's scan
+    assert ch[(2, 3)] == "=WORKDAY(B2,13,$N$2:$N)" and isinstance(ch[(2, 3)], s.Formula)
+    assert ch[(2, 6)] == '=IF(E2="","",NETWORKDAYS(D2+1,E2,$N$2:$N))'
+    assert ch[(2, 10)] == "4. Dispatched late"                             # machine "Closed" reopened
+    assert ch[(2, 11)].startswith("Personalised: customer promise 7-13 business days, due 4 Dec 2026 (with #5989)")
+    assert all(col != 12 for _, col in ch)                                 # column M never written
+    assert ch[(3, 4)] == s.CLEAR and ch[(3, 10)] == "1. Open – overdue"    # handover isn't dispatch
+    assert (4, 10) not in ch and (4, 11) not in ch                         # people's status/note kept
+
+
+def snapshot_for(rows, width=13):
+    return {r: [{"userEnteredValue": {"stringValue": f"r{r}c{c}"}} for c in range(width)] for r in rows}
+
+
+def test_removal_requests_keep_holiday_column_and_roll_back_exactly():
+    st = s.build_state(FL, fl_values([fl_row(5008, disp="x"), fl_row(5190, disp="x"), fl_row(5191, disp="x")]), 498)
+    plan = s.Plan(FL, removes=[(3, 5190, "on time"), (4, 5191, "on time")],
+                  holiday_adds=[(2, D(2026, 11, 3)), (3, D(2026, 12, 25))])
+    with pytest.raises(s.SweepError):
+        s.build_requests(st, plan, {})                                       # no snapshot, no write
+    fwd, back = s.build_requests(st, plan, snapshot_for([3, 4]))
+    dels = [r["deleteRange"]["range"] for r in fwd if "deleteRange" in r]
+    assert [d["startRowIndex"] for d in dels] == [3, 2]                      # bottom-up
+    assert all(d["startColumnIndex"] == 0 and d["endColumnIndex"] == 13 for d in dels)   # A..M, never N
+    ins = [r["insertRange"]["range"]["startRowIndex"] for r in back if "insertRange" in r]
+    assert ins == [2, 3]                                                     # top-down on undo
+    assert back[1]["updateCells"]["rows"][0]["values"][0] == {"userEnteredValue": {"stringValue": "r3c0"}}
+    hol = [r["updateCells"] for r in fwd if "updateCells" in r and r["updateCells"]["range"]["startColumnIndex"] == 13]
+    assert hol[0]["range"]["startRowIndex"] == 1 and hol[0]["range"]["endRowIndex"] == 498   # N2:N498 emptied
+    assert hol[0]["rows"][0]["values"] == [{}] and len(hol[0]["rows"]) == 497
+    assert hol[2]["rows"][0]["values"][0]["userEnteredValue"] == {"numberValue": 46381}     # 25 Dec in N3
+    undo = [r["updateCells"] for r in back if "updateCells" in r and r["updateCells"]["range"]["startColumnIndex"] == 13]
+    assert undo[0]["rows"][0]["values"] == [{}]                                              # empty again, then
+    assert undo[1]["range"]["startRowIndex"] == 1                                            # 3 Nov back in N2
+
+
+def test_holiday_column_is_rewritten_when_holidays_are_missing():
+    st = s.build_state(FL, fl_values([fl_row(5008, disp="x"), fl_row(5009, disp="x")]), 498)
+    p = s.plan_sheet(st, {}, D(2026, 12, 20), PERS, XMAS)
+    assert p.holiday_adds[:5] == [(2, D(2026, 11, 3)), (3, D(2026, 12, 23)), (4, D(2026, 12, 24)),
+                                  (5, D(2026, 12, 25)), (6, D(2026, 12, 28))]
+    bt = s.build_state(BT, btk_values([btk_row(5008, disp="x")]), 500)
+    assert s.plan_sheet(bt, {}, D(2026, 12, 20), PERS, XMAS).holiday_adds[0] == (9, D(2026, 11, 3))
+    complete = dict(PERS, _holidays=set(XMAS))
+    st2 = s.build_state(FL, fl_values([fl_row(5008, disp="x")]), 498)
+    st2.holidays = set(XMAS)
+    assert s.plan_sheet(st2, {}, D(2026, 12, 20), complete, XMAS).holiday_adds == []   # nothing missing: no rewrite
+
+
+def test_holiday_formula_errors_only_tolerated_when_the_rewrite_will_be_written():
+    cells = s.problem_cells(["Order Fault Log: D2 shows #VALUE!", "Order Fault Log: J9 shows #VALUE!",
+                             "BTK Service Register: B4 (Orders dispatched late) shows '3' but the rows give 4"])
+    assert cells[:2] == [("D", "#VALUE!"), ("J", "#VALUE!")] and cells[2][0] == ""
+    assert set("DFGIJ") == set(s.HOLIDAY_FORMULA_COLS["fault_log"])
+
+
+def test_writes_off_keeps_only_standard_actions():
+    st = s.build_state(FL, fl_values([fl_row_m(5870, "Fri 11 Dec 2026", "4. Dispatched late", "")]), 498)
+    ev = evall(pline("#5870", "2026-11-29T07:55:00Z", "2026-12-11T03:38:00Z@SUCCESS@New3PL@-"),
+               line("#5900", "2026-11-29T22:00:00Z", "2026-12-04T00:00:00Z"), today=D(2026, 12, 21))
+    p = s.plan_sheet(st, ev, D(2026, 12, 21), PERS, XMAS)
+    std = s.only_standard(p)
+    assert p.changes and not std.changes and not std.holiday_adds and not std.removes
+    assert [a.number for a in std.appends] == [5900]
+
+
+def test_btk_personalised_rows_use_13_day_formulas_and_never_name_auscraft():
+    o = evall(pline("#6400", "2026-11-29T22:00:00Z", "2026-12-21T00:00:00Z@SUCCESS@BTK@2026-12-21T05:00:00Z",
+                    assigned="BTK"), today=D(2026, 12, 22))[6400]
+    cells = s.new_row_cells(BT, 90, o)
+    assert cells[4] == {"formulaValue": "=WORKDAY(B90,13,$L$9:$L)"}
+    assert cells[7] == {"formulaValue": '=IF(F90="","",NETWORKDAYS(E90+1,F90,$L$9:$L))'}
+    assert not s.check_never_mention("x", cells, CFG["btk_register"]["never_mention"])
+    assert s.check_never_mention("x", [{"stringValue": "Sent to Auscraft"}], CFG["btk_register"]["never_mention"])
 
 
 # ---- split orders: 3PL = the warehouse(s) still holding unsent items ---------
@@ -504,3 +675,155 @@ def test_precision_only_split_remainder_stays_out_of_btk_register():
     assert o[7].tpls == ("Precision",)
     bt = s.build_state(BT, btk_values([btk_row(5008, disp="x")]), 500)
     assert s.plan_sheet(bt, o, D(2026, 12, 5)).appends == []
+
+
+# ---- fixes found by the 1-2 Jan 2027 dry run ---------------------------------
+
+def test_live_path_uses_config_holidays():
+    # evaluate_all with the plain config (as cmd_plan calls it) must exclude 25 and 28 Dec.
+    raw = {6195: s.parse_order_line(pline("#6195", "2026-12-09T02:16:34Z", outs="1@New3PL"))}
+    o = s.evaluate_all(raw, HOL, D(2027, 1, 2), TZ, CFG)[6195]
+    assert o.due == D(2027, 1, 7) and not o.late                # 10-22 Dec = 9 days; closed to 3 Jan; 4-7 Jan
+    assert s.evaluate_all(raw, HOL, D(2027, 1, 8), TZ, CFG)[6195].late
+
+
+def test_personalised_order_with_nothing_to_ship_is_excluded():
+    o = evall(pline("#5160", "2026-11-13T05:07:24Z"), today=D(2027, 1, 2))[5160]
+    assert o.excluded == "nothing to ship"
+    st = s.build_state(FL, fl_values([fl_row(5008, disp="x")]), 498)
+    assert s.plan_sheet(st, {5160: o}, D(2027, 1, 2), PERS, XMAS).appends == []
+
+
+def test_replacement_row_keeps_the_original_deadline_as_a_date():
+    orig = pline("#5318", "2026-11-16T13:04:33Z", "2026-11-19T05:49:14Z@SUCCESS@New3PL@2026-11-25T07:12:59Z")
+    repl = pline("#5989", "2026-11-30T23:22:00Z", "2026-12-18T04:50:00Z@SUCCESS@BTK@2026-12-18T07:00:00Z",
+                 assigned="BTK", note='"Previous order #5318."')
+    ev = evall(orig, repl, today=D(2027, 1, 2))
+    assert s.personal_due_value(BT, 85, ev[5989], 13) == D(2026, 12, 4)          # not WORKDAY(B85, 13)
+    assert isinstance(s.personal_due_value(FL, 3, ev[5318], 13), s.Formula)
+    assert "original #5318" in s.personal_note(ev[5989], "7-13 business days")
+
+
+def test_note_says_why_an_order_is_not_counted_as_dispatched():
+    o = evall(pline("#5870", "2026-11-29T07:55:00Z", "2026-12-11T03:38:00Z@SUCCESS@New3PL@-"), today=D(2027, 1, 2))[5870]
+    assert s.personal_note(o, "7-13 business days").endswith("label made but no carrier scan yet (handover is not dispatch)")
+
+
+def test_btk_register_judges_btk_part_handover_counts():
+    # #6446 replaces #6218's box: BTK handed it over 22 Dec (no carrier scan). Due 30 Dec from #6218's date.
+    orig = pline("#6218", "2026-12-09T10:43:21Z", note='"Refund applied to #6446 replacement order."')
+    repl = pline("#6446", "2026-12-14T06:03:30Z", "2026-12-22T03:27:22Z@SUCCESS@BTK@-", tags="REPLACEMENT",
+                 assigned="BTK", note='"Monogram: ABC. Replaces the box on #6218."')
+    ev = evall(orig, repl, today=D(2027, 1, 8))                               # due 7 Jan (close-down skipped)
+    assert ev[6446].late and ev[6446].dispatched is None                      # Fault Log: not dispatched to customer
+    assert ev[6446].btk_involved and ev[6446].btk_done == D(2026, 12, 22)
+    bt = s.build_state(BT, btk_values([btk_row(6446, disp="22 Dec 2026")]), 500)
+    p = s.plan_sheet(bt, ev, D(2027, 1, 8), PERS, XMAS)
+    assert [(r, n) for r, n, _ in p.removes] == [(9, 6446)]                  # BTK's part was on time
+
+
+def test_btk_part_sent_without_scan_is_not_added_to_btk_register():
+    # #5895: BTK part marked fulfilled 30 Nov without tracking; personalised part went via AusCraft.
+    o = evall(pline("#5895", "2026-11-29T15:45:00Z", "2026-11-30T00:33:00Z@SUCCESS@BTK@-;"
+                    "2026-12-04T10:09:00Z@SUCCESS@New3PL@-", assigned="BTK"), today=D(2027, 1, 2))
+    assert o[5895].late                                                      # Fault Log: no scans, overdue
+    bt = s.build_state(BT, btk_values([btk_row(5008, disp="x")]), 500)
+    assert s.plan_sheet(bt, o, D(2027, 1, 2), PERS, XMAS).appends == []       # BTK's part done 30 Nov, on time
+    st = s.build_state(FL, fl_values([fl_row(5008, disp="x")]), 498)
+    assert [a.number for a in s.plan_sheet(st, o, D(2027, 1, 2), PERS, XMAS).appends] == [5895]
+
+
+def test_btk_still_holding_personalised_items_is_late_in_btk_register():
+    o = evall(pline("#7001", "2026-12-01T00:00:00Z", assigned="BTK", outs="1@BTK"), today=D(2027, 1, 2))
+    bt = s.build_state(BT, btk_values([btk_row(5008, disp="x")]), 500)
+    assert [a.number for a in s.plan_sheet(bt, o, D(2027, 1, 2), PERS, XMAS).appends] == [7001]
+
+
+def test_only_auscraft_parcels_need_a_carrier_scan():
+    # #5895: personalised box via AusCraft (39GK, scanned 4 Dec) + BTK standard items sent 30 Nov without tracking.
+    ln = pline("#5895", "2026-11-29T15:45:59Z",
+               "2026-12-04T10:09:58Z@SUCCESS@New3PL@2026-12-04T01:45:33Z@P;2026-11-30T00:33:40Z@SUCCESS@BTK@-@-",
+               assigned="BTK")
+    o = pev(ln, today=D(2027, 1, 2))
+    assert o.dispatched == D(2026, 12, 4) and not o.late and "dispatched" in o.basis
+    # #6099: customer asked for no initials; Precision sent the plain box directly (no Shopify scans).
+    plain = pev(pline("#6099", "2026-12-06T11:30:30Z", "2026-12-12T11:23:42Z@SUCCESS@New3PL@-@-"), today=D(2027, 1, 2))
+    assert plain.dispatched == D(2026, 12, 12) and not plain.late
+    # An AusCraft parcel without a scan is still not dispatch.
+    auscraft = pev(pline("#5532", "2026-11-22T08:44:28Z", "2026-11-25T04:30:06Z@SUCCESS@New3PL@-@P"), today=D(2027, 1, 2))
+    assert auscraft.dispatched is None and auscraft.late
+
+
+def test_parcel_kind_must_be_p_or_dash():
+    with pytest.raises(s.SweepError):
+        s.parse_order_line(pline("#1", "2026-11-22T08:44:28Z", "2026-11-25T04:30:06Z@SUCCESS@New3PL@-@X"))
+    assert CFG["personalisation"]["auscraft_tracking_prefixes"] == ["39GK"]
+
+
+def test_scan_on_cancelled_rerecorded_fulfilment_counts():
+    # #5870: AusCraft parcel scanned 6 Dec, delivered 8 Dec; Shopify cancelled it and re-recorded 11 Dec without tracking.
+    ln = pline("#5870", "2026-11-29T07:55:35Z",
+               "2026-12-11T03:38:38Z@SUCCESS@New3PL@-@P;2026-12-04T10:09:55Z@CANCELLED@New3PL@2026-12-06T20:53:31Z@P")
+    o = pev(ln, today=D(2027, 1, 2))
+    assert o.dispatched == D(2026, 12, 7) and not o.late and "cancelled, re-recorded" in o.basis   # 7 Dec Melbourne
+    no_scan = pev(pline("#5870", "2026-11-29T07:55:35Z", "2026-12-11T03:38:38Z@SUCCESS@New3PL@-@P"), today=D(2027, 1, 2))
+    assert no_scan.dispatched is None and no_scan.late
+
+
+def test_close_down_23_dec_to_first_working_monday():
+    pub = {D.fromisoformat(d) for d in CFG["vic_public_holidays"]}
+    days = s.shutdown_days(CFG, pub)
+    assert min(d for d in days if d.year == 2026) == D(2026, 12, 23)
+    assert max(d for d in days if d < D(2027, 6, 1)) == D(2027, 1, 3)        # reopens Mon 4 Jan 2027
+    assert max(days) == D(2028, 1, 9)                                         # Mon 3 Jan 2028 is a holiday
+    assert D(2027, 1, 4) not in days and D(2028, 1, 10) not in days
+    # Applies to standard orders too: ordered Tue 22 Dec, 2 business days -> Tue 5 Jan.
+    o = s.evaluate_all({1: s.parse_order_line(line("#1", "2026-12-21T22:00:00Z"))}, HOL, D(2027, 1, 2), TZ, CFG)[1]
+    assert o.due == D(2027, 1, 5) and not o.late
+
+
+# ---- BTK stopped dispatching on 2 Jan 2027 -----------------------------------
+
+@pytest.fixture
+def btk_ended(monkeypatch):
+    monkeypatch.setattr(s, "_BTK_END", D(2027, 1, 2))
+    monkeypatch.setattr(s, "_TODAY", D(2027, 1, 2))
+
+
+def test_config_has_btk_end_date():
+    assert CFG["btk_register"]["dispatch_ended"] == "2027-01-02"
+
+
+def test_btk_register_takes_no_new_rows_after_the_end(btk_ended):
+    o = orders(line("#6684", "2026-12-22T06:09:55Z") + " | 1@BTK", today=D(2027, 1, 2))
+    assert o[6684].late and o[6684].unsent_at == ("BTK",)
+    bt = s.build_state(BT, btk_values([btk_row(5008, disp="x")]), 500)
+    p = s.plan_sheet(bt, o, D(2027, 1, 2))
+    assert p.appends == [] and any("closed out" in n for n in p.notes)
+    st = s.build_state(FL, fl_values([fl_row(5008, disp="x")]), 498)
+    fl = s.plan_sheet(st, o, D(2027, 1, 2))
+    assert [a.number for a in fl.appends] == [6684]                            # still tracked internally
+    assert s.new_row_cells(FL, 3, o[6684])[11]["stringValue"].startswith("BTK no longer dispatches (from 2 Jan 2027)")
+
+
+def test_existing_row_still_at_btk_gets_a_note_only_if_blank(btk_ended):
+    st = s.build_state(FL, fl_values([fl_row(6684, status="1. Open – overdue"),
+                                      fl_row(6685, status="1. Open – overdue", notes="chasing BTK")]), 498)
+    o = orders(line("#6684", "2026-12-22T06:09:55Z") + " | 1@BTK",
+               line("#6685", "2026-12-22T06:09:55Z") + " | 1@BTK", today=D(2027, 1, 2))
+    p = s.plan_sheet(st, o, D(2027, 1, 2))
+    assert [(c.row, c.col) for c in p.changes] == [(2, 11)]                    # people's note untouched
+    assert sum("move to Precision" in n for n in p.notes) == 2
+
+
+def test_btk_register_rows_still_close_out(btk_ended):
+    bt = s.build_state(BT, btk_values([btk_row(6413, status="Not yet dispatched")]), 500)
+    o = orders(line("#6413", "2026-12-13T22:33:52Z", "2026-12-29T11:23:29Z"), today=D(2027, 1, 2))
+    got = {(c.row, c.col): c.new for c in s.plan_sheet(bt, o, D(2027, 1, 2)).changes}
+    assert got[(9, 5)] == D(2026, 12, 29) and got[(9, 8)] == "Dispatched late"
+
+
+def test_before_the_end_nothing_is_flagged():
+    o = orders(line("#6684", "2026-12-22T06:09:55Z") + " | 1@BTK", today=D(2027, 1, 2))
+    assert s.btk_flag(o[6684], D(2027, 1, 2), D(2027, 1, 1)) == ""
+    assert s.btk_flag(o[6684], None, D(2027, 1, 2)) == ""

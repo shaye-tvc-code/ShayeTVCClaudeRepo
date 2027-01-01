@@ -18,9 +18,34 @@
   },
   "personalisation": {
     "tag": "Personalisation",
-    "batch_weekday": "Wednesday",
-    "batch_cutoff": "06:00",
-    "ship_weekday": "Friday"
+    "promise_business_days": 13,
+    "promise_text": "7-13 business days",
+    "lookback_days": 60,
+    "writes_enabled": false,
+    "auscraft_tracking_prefixes": [
+      "39GK"
+    ]
+  },
+  "vic_public_holidays": [
+    "2026-11-03",
+    "2026-12-25",
+    "2026-12-28",
+    "2027-01-01",
+    "2027-01-26",
+    "2027-03-08",
+    "2027-03-26",
+    "2027-03-29",
+    "2027-06-14",
+    "2027-10-01",
+    "2027-11-02",
+    "2027-12-27",
+    "2027-12-28",
+    "2028-01-03",
+    "2028-01-26"
+  ],
+  "shutdown": {
+    "note": "Warehouses and AusCraft close every year from this day until the first working Monday in January (not counted as business days for any order).",
+    "starts": "12-23"
   },
   "fault_log": {
     "spreadsheet_id": "1B09oeIVXPdwKuBtc4UsSeF5_K5z_czdDgh7gUMw7xGk",
@@ -37,6 +62,7 @@
     "tab": "Late dispatch",
     "sheet_id": 900200,
     "first_data_row": 9,
+    "dispatch_ended": "2027-01-02",
     "statuses": {
       "open": "Not yet dispatched",
       "late": "Dispatched late"
@@ -44,7 +70,8 @@
     "never_mention": [
       "Precision",
       "New3PL",
-      "thepg"
+      "thepg",
+      "AusCraft"
     ]
   },
   "logs_branch": "claude/late-dispatch-logs"
